@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,13 @@ Gemini Models          Five Hour Limit Remaining  95%   2026-12-03 04:05 CET
 Claude and GPT models  Weekly Limit Remaining     100%  2026-12-06 22:45 CET
 Claude and GPT models  Five Hour Limit Remaining  100%  1970-01-01 01:00 CET
 """
+
+TSV_USAGE_SAMPLE = (
+    "Gemini Models\tWeekly Limit Remaining\t72%\t2026-12-08T06:05:41Z\n"
+    "Gemini Models\tFive Hour Limit Remaining\t92%\t2026-12-03T03:05:41Z\n"
+    "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-12-06T21:45:53Z\n"
+    "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n"
+)
 
 
 def _ctx(tmp_path, *, model: str | None = None, effort: str | None = None, resume: str | None = None):
@@ -52,17 +60,41 @@ def test_argv_defaults_effort_and_resume(tmp_path):
         "--dangerously-skip-permissions",
         "--disable-slash-commands",
     ]
-    assert "--model" in argv and argv[argv.index("--model") + 1] == "gemini-4-hydrogen-medium"
+    assert "--model" in argv and argv[argv.index("--model") + 1] == "gemini-4-hydrogen"
     assert "--effort" not in argv
     assert argv[-2:] == ["-p", "say ok"]
 
+    with_effort = adapter.argv(_ctx(tmp_path, effort="medium"))
+    assert with_effort[with_effort.index("--model") + 1] == "gemini-4-hydrogen"
+    assert with_effort[with_effort.index("--effort") + 1] == "medium"
+
     custom = adapter.argv(_ctx(tmp_path, model="gemini-4-hydrogen-low", effort="high", resume="conv-123"))
     assert custom[custom.index("--model") + 1] == "gemini-4-hydrogen-low"
-    assert custom[custom.index("--effort") + 1] == "high"
+    assert "--effort" not in custom
     assert custom[custom.index("--conversation") + 1] == "conv-123"
 
     cont = adapter.argv(_ctx(tmp_path, resume="continue"))
     assert "--continue" in cont and "--conversation" not in cont
+
+
+def test_argv_effort_clamping_and_suffixed_models(tmp_path):
+    adapter = Agy()
+
+    hydrogen_max = adapter.argv(_ctx(tmp_path, model="gemini-4-hydrogen", effort="max"))
+    assert hydrogen_max[hydrogen_max.index("--effort") + 1] == "xhigh"
+
+    neon_max = adapter.argv(_ctx(tmp_path, model="gemini-4-neon", effort="max"))
+    assert neon_max[neon_max.index("--effort") + 1] == "xhigh"
+
+    for model in ("gemini-4-carbon", "claude-sonnet-5-5", "claude-opus-5-5"):
+        for level in ("xhigh", "max"):
+            clamped = adapter.argv(_ctx(tmp_path, model=model, effort=level))
+            assert clamped[clamped.index("--effort") + 1] == "high"
+
+    for suffixed in ("gemini-4-hydrogen-low", "claude-sonnet-5-5-high"):
+        argv = adapter.argv(_ctx(tmp_path, model=suffixed, effort="medium"))
+        assert argv[argv.index("--model") + 1] == suffixed
+        assert "--effort" not in argv
 
 
 def test_parse_stream_json_events_no_text_duplication():
@@ -214,6 +246,25 @@ def test_parse_usage_output_and_ansi_stripping():
 
     with pytest.raises(ValueError, match="agy usage windows missing"):
         parse_usage_output("no quota lines here\n")
+
+
+def test_parse_usage_output_non_tty_tsv_and_resets_at():
+    cap = parse_usage_output(TSV_USAGE_SAMPLE)
+    assert cap.value == 72.0
+    assert cap.confidence == "high"
+    assert cap.resets_at == datetime(2026, 12, 8, 6, 5, 41, tzinfo=UTC).timestamp()
+    assert "72% free" in cap.note
+    assert "92% free" in cap.note
+
+    claude_cap = parse_usage_output(TSV_USAGE_SAMPLE, model_group="claude-sonnet-5-5")
+    assert claude_cap.value == 100.0
+    assert claude_cap.resets_at == datetime(2026, 12, 6, 21, 45, 53, tzinfo=UTC).timestamp()
+
+    epoch_only = parse_usage_output(
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n", model_group="claude"
+    )
+    assert epoch_only.value == 100.0
+    assert epoch_only.resets_at is None
 
 
 def test_auth_state_with_temp_agy_home(tmp_path, monkeypatch):

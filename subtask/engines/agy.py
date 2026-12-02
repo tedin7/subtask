@@ -7,39 +7,90 @@ import re
 import shutil
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
-_USAGE_LINE_RE = re.compile(r"^\s*(?P<group>.+?)\s{2,}(?P<window>.+?)\s+(?P<pct>\d+(?:\.\d+)?)%(?:\s|$)")
+_USAGE_LINE_RE = re.compile(
+    r"^\s*(?P<group>.+?)(?:\t|\s{2,})(?P<window>.+?)(?:\t|\s+)(?P<pct>\d+(?:\.\d+)?)%(?:(?:\t|\s+)(?P<reset>.+))?$"
+)
 _EXIT_CODE_RE = re.compile(r"Command exited with code (-?\d+)\.")
 _QUOTA_RE = re.compile(r"\b429\b|quota|usage limit|rate limit|exhausted", re.IGNORECASE)
 _TARGET_KEYS = ("Path", "AbsolutePath", "TargetFile", "path", "file_path", "pattern")
+_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_EFFORT_SUFFIXES = tuple(f"-{level}" for level in _EFFORTS)
+_XHIGH_MODELS = frozenset(("gemini-4-hydrogen", "gemini-4-neon"))
+_HIGH_ONLY_MODELS = frozenset(("gemini-4-carbon", "claude-sonnet-5-5", "claude-opus-5-5"))
 
 
 def agy_home() -> Path:
     return Path(os.environ.get("AGY_HOME") or Path.home() / ".gemini" / "antigravity-cli")
 
 
+def _parse_reset_ts(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    token = raw.strip()
+    if not token:
+        return None
+    try:
+        dt = datetime.fromisoformat(token)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    ts = dt.timestamp()
+    return ts if ts >= 86400 else None
+
+
 def parse_usage_output(text: str, *, model_group: str = "gemini") -> Capacity:
     """Parse `agy usage` output into a Capacity, selecting the tightest matching window."""
     cleaned = _ANSI_RE.sub("", text).replace("\r", "\n")
-    rows: list[tuple[str, str, float]] = []
+    rows: list[tuple[str, str, float, float | None]] = []
     for line in cleaned.splitlines():
         match = _USAGE_LINE_RE.match(line)
         if not match:
             continue
         pct = float(match.group("pct"))
         if 0.0 <= pct <= 100.0:
-            rows.append((match.group("group").strip(), match.group("window").strip(), pct))
+            rows.append(
+                (
+                    match.group("group").strip(),
+                    match.group("window").strip(),
+                    pct,
+                    _parse_reset_ts(match.group("reset")),
+                )
+            )
     if not rows:
         raise ValueError("agy usage windows missing")
     needle = "claude" if "claude" in model_group.lower() else "gemini"
     selected = [row for row in rows if needle in row[0].lower()] or rows
-    min_pct = min(pct for _, _, pct in selected)
-    note = "; ".join(f"{group} {window} {pct:g}% free" for group, window, pct in selected)
-    return Capacity(min_pct, "pct_free", "agy usage", time.time(), "high", note)
+    min_pct = min(pct for _, _, pct, _ in selected)
+    tightest_reset = next(
+        (reset for _, _, pct, reset in selected if pct == min_pct and reset is not None), None
+    )
+    note = "; ".join(f"{group} {window} {pct:g}% free" for group, window, pct, _ in selected)
+    return Capacity(min_pct, "pct_free", "agy usage", time.time(), "high", note, resets_at=tightest_reset)
+
+
+def _resolve_model_and_effort(
+    requested_model: str | None,
+    effort: str | None,
+    default_model: str | None,
+) -> tuple[str | None, str | None]:
+    """Return `(model, effort)` with suffixed models omitting `--effort` and unsupported levels clamped."""
+    model = requested_model or default_model
+    if model and model.endswith(_EFFORT_SUFFIXES):
+        return model, None
+    if effort not in _EFFORTS:
+        return model, None
+    if model in _XHIGH_MODELS and effort == "max":
+        return model, "xhigh"
+    if model in _HIGH_ONLY_MODELS and effort in ("xhigh", "max"):
+        return model, "high"
+    return model, effort
 
 
 def _record_error(state: dict, err: str) -> None:
@@ -53,7 +104,7 @@ class Agy(CliAdapter):
     name = "agy"
     family = "agy"
     binary = "agy"
-    model = "gemini-4-hydrogen-medium"
+    model = "gemini-4-hydrogen"
     supported = "agy >=0.1"
     default_timeout_s = 1500.0
     timeout_env_var = "SUBTASK_AGY_TIMEOUT_S"
@@ -107,11 +158,10 @@ class Agy(CliAdapter):
             "--dangerously-skip-permissions",
             "--disable-slash-commands",
         ]
-        model = ctx.spec.get("model") or self.model
+        model, effort = _resolve_model_and_effort(ctx.spec.get("model"), ctx.spec.get("effort"), self.model)
         if model:
             argv += ["--model", model]
-        effort = ctx.spec.get("effort")
-        if effort in ("low", "medium", "high", "xhigh", "max"):
+        if effort:
             argv += ["--effort", effort]
         if ctx.resume:
             argv += ["--conversation", ctx.resume] if ctx.resume != "continue" else ["--continue"]
