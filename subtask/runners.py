@@ -21,6 +21,7 @@ STATE_DIRS = {
     "kimi": [".kimi-code", ".kimi", ".config/kimi", ".local/share/kimi", ".cache/kimi"],
     "opencode": [".local/share/opencode", ".config/opencode", ".cache/opencode", ".local/state/opencode"],
     "api": [".claude", ".claude.json"],
+    "agy": [".gemini"],
 }
 
 

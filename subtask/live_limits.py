@@ -256,6 +256,30 @@ def read_opencode() -> dict:
     raise RuntimeError("opencode-go has no usage endpoint (checked 2026-11-01), limit is configured")
 
 
+def read_agy() -> dict:
+    """Antigravity CLI subscription quota from `agy usage`."""
+    import shutil
+    import subprocess
+
+    from .engines.agy import parse_usage_output
+
+    exe = shutil.which("agy") or "agy"
+    done = subprocess.run(
+        [exe, "usage"],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"agy usage exited {done.returncode}")
+    cap = parse_usage_output(done.stdout or done.stderr or "")
+    if cap.value is None:
+        raise ValueError("no usage figures in agy usage")
+    return {"used_percent": round(100.0 - cap.value, 1), "note": cap.note}
+
+
 def read_openai() -> dict:
     """Month-to-date bill from the OpenAI organization cost report (needs an admin key, read-only is
     enough). The report includes today, so it is the real spend; the limit stays the configured one."""
@@ -290,6 +314,7 @@ READERS: dict[str, Callable[[], dict]] = {
     "codex": read_codex,
     "kimi": read_kimi,
     "opencode": read_opencode,
+    "agy": read_agy,
 }
 
 

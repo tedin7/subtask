@@ -9,7 +9,7 @@ from subtask.engines import registry
 def test_builtin_names_keep_their_order():
     assert list(registry._builtins()) == [
         "sonnet-api", "haiku-api", "opus-api", "sonnet-api2", "haiku-api2", "opus-api2",
-        "codex", "openai", "kimi", "opencode-go", "opencode", "dsh",
+        "codex", "openai", "kimi", "opencode-go", "opencode", "dsh", "agy",
     ]  # fmt: skip
 
 

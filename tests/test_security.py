@@ -68,7 +68,7 @@ def test_router_never_trades_security_for_cost(home):
     for o in options:
         if o.engine in ("sonnet-api", "opus-api", "haiku-api", "dsh"):
             assert not o.admissible
-    assert engine in ("", "codex", "kimi", "opencode-go")
+    assert engine in ("", "codex", "kimi", "opencode-go", "agy")
 
 
 def test_start_refuses_what_it_cannot_enforce(home):

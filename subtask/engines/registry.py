@@ -29,6 +29,7 @@ BUILTINS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "opencode-go": ("opencode", "OpenCodeGo", ()),
     "opencode": ("opencode", "OpenCode", ()),
     "dsh": ("dsh", "Dsh", ()),
+    "agy": ("agy", "Agy", ()),
 }
 
 

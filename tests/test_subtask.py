@@ -254,7 +254,7 @@ def test_dsh_refused_read_only_and_skipped_by_auto(st, tmp_path):
     from subtask import policy, router
 
     engine, _, _ = router.pick("read", None, policy.demand(readonly=True))
-    assert engine not in ("dsh", "kimi", "opencode", "opencode-go")
+    assert engine not in ("dsh", "kimi", "opencode", "opencode-go", "agy")
 
 
 def test_dsh_key_never_taken_from_environment(st, tmp_path, monkeypatch):

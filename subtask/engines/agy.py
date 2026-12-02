@@ -1,0 +1,175 @@
+"""Google Antigravity CLI (`agy --output-format stream-json -p`). Tested with agy >=0.1."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+_USAGE_LINE_RE = re.compile(r"^\s*(?P<group>.+?)\s{2,}(?P<window>.+?)\s+(?P<pct>\d+(?:\.\d+)?)%(?:\s|$)")
+_EXIT_CODE_RE = re.compile(r"Command exited with code (-?\d+)\.")
+_QUOTA_RE = re.compile(r"\b429\b|quota|usage limit|rate limit|exhausted", re.IGNORECASE)
+_TARGET_KEYS = ("Path", "AbsolutePath", "TargetFile", "path", "file_path", "pattern")
+
+
+def agy_home() -> Path:
+    return Path(os.environ.get("AGY_HOME") or Path.home() / ".gemini" / "antigravity-cli")
+
+
+def parse_usage_output(text: str, *, model_group: str = "gemini") -> Capacity:
+    """Parse `agy usage` output into a Capacity, selecting the tightest matching window."""
+    cleaned = _ANSI_RE.sub("", text).replace("\r", "\n")
+    rows: list[tuple[str, str, float]] = []
+    for line in cleaned.splitlines():
+        match = _USAGE_LINE_RE.match(line)
+        if not match:
+            continue
+        pct = float(match.group("pct"))
+        if 0.0 <= pct <= 100.0:
+            rows.append((match.group("group").strip(), match.group("window").strip(), pct))
+    if not rows:
+        raise ValueError("agy usage windows missing")
+    needle = "claude" if "claude" in model_group.lower() else "gemini"
+    selected = [row for row in rows if needle in row[0].lower()] or rows
+    min_pct = min(pct for _, _, pct in selected)
+    note = "; ".join(f"{group} {window} {pct:g}% free" for group, window, pct in selected)
+    return Capacity(min_pct, "pct_free", "agy usage", time.time(), "high", note)
+
+
+def _record_error(state: dict, err: str) -> None:
+    state["error"] = err
+    if _QUOTA_RE.search(err):
+        state["quota"] = True
+        state["error_kind"] = "quota exhausted"
+
+
+class Agy(CliAdapter):
+    name = "agy"
+    family = "agy"
+    binary = "agy"
+    model = "gemini-4-hydrogen-medium"
+    supported = "agy >=0.1"
+    default_timeout_s = 1500.0
+    timeout_env_var = "SUBTASK_AGY_TIMEOUT_S"
+    capabilities = Capabilities(
+        readonly=False,
+        levels=("worktree", "isolated"),
+        command_network_off=False,
+        cost="none",
+        resume=True,
+        structured_events=True,
+        paid=False,
+        notes="Antigravity CLI subscription quota; use level=isolated for a filesystem boundary",
+    )
+
+    def help_args(self) -> list[str]:
+        return ["--help"]
+
+    def required_flags(self) -> list[str]:
+        return ["--output-format", "--print", "--conversation", "--dangerously-skip-permissions"]
+
+    def auth_state(self) -> str:
+        home = agy_home()
+        if (home / "settings.json").is_file():
+            return "present"
+        if home.is_dir() and any(home.iterdir()):
+            return "present"
+        return "unknown"
+
+    def capacity(self) -> Capacity:
+        exe = shutil.which(self.binary) or self.binary
+        try:
+            done = subprocess.run(
+                [exe, "usage"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+            if done.returncode != 0:
+                raise ValueError(f"agy usage exited {done.returncode}")
+            return parse_usage_output(done.stdout or done.stderr or "")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return Capacity(None, "pct_free", "agy usage", time.time(), "none", "agy usage unavailable")
+
+    def argv(self, ctx: RunContext) -> list[str]:
+        argv = [
+            "agy",
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+        ]
+        model = ctx.spec.get("model") or self.model
+        if model:
+            argv += ["--model", model]
+        effort = ctx.spec.get("effort")
+        if effort in ("low", "medium", "high", "xhigh", "max"):
+            argv += ["--effort", effort]
+        if ctx.resume:
+            argv += ["--conversation", ctx.resume] if ctx.resume != "continue" else ["--continue"]
+        return argv + ["-p", ctx.prompt]
+
+    def parse(self, line: str, state: dict) -> str | None:
+        event = json_line(line)
+        if not event:
+            return None
+        kind = event.get("event")
+        su = event.get("step_update") if isinstance(event.get("step_update"), dict) else {}
+        res = event.get("result") if isinstance(event.get("result"), dict) else {}
+        conv_id = event.get("conversation_id") or su.get("conversation_id") or res.get("conversation_id")
+        if isinstance(conv_id, str) and conv_id:
+            state["session"] = conv_id
+
+        if kind == "step_update":
+            step_type = su.get("step_type")
+            if step_type == "tool":
+                info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+                params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+                tool = su.get("tool_name") or info.get("name") or "tool"
+                cmd = params.get("CommandLine") or params.get("command")
+                step_state = su.get("state")
+                if step_state == "DONE" and cmd:
+                    output = info.get("output")
+                    exit_code = None
+                    if isinstance(output, str):
+                        match = _EXIT_CODE_RE.search(output)
+                        if match:
+                            exit_code = int(match.group(1))
+                    state["commands"].append({"command": short_command(cmd), "exit_code": exit_code})
+                elif step_state == "ACTIVE":
+                    if cmd:
+                        return describe_command(short_command(cmd))
+                    target = next((params.get(k) for k in _TARGET_KEYS if params.get(k)), "")
+                    return f"{tool} {Path(str(target)).name}".strip() if target else str(tool)
+            elif step_type == "agent_response":
+                delta = su.get("text_delta")
+                if isinstance(delta, str) and delta:
+                    deltas = state.setdefault("_deltas", [])
+                    deltas.append(delta)
+                    state["text"] = ["".join(deltas)]
+        elif kind == "result":
+            resp = res.get("response")
+            if isinstance(resp, str) and resp.strip():
+                state["text"] = [resp]
+            elif state.get("_deltas") and not state["text"]:
+                state["text"] = ["".join(state["_deltas"])]
+            usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+            for key, value in usage.items():
+                if isinstance(value, int) and not isinstance(value, bool):
+                    state["tokens"][key] = value
+            status = res.get("status")
+            if status not in (None, "SUCCESS"):
+                _record_error(state, str(res.get("error") or res.get("message") or status)[:500])
+        elif kind == "error":
+            raw_err = event.get("error") or event.get("message") or "agy error"
+            err = raw_err.get("message") if isinstance(raw_err, dict) else raw_err
+            _record_error(state, str(err)[:500])
+        return None
