@@ -196,11 +196,12 @@ class ClaudeApi(Adapter):
             ):
                 raise RuntimeError("claude-api2 monthly limit reached")
             # Queued or resumed jobs may run after the admission check succeeded.
-            from ..live_limits import require_claude_api2_report
+            if config.load_secrets().get("ANTHROPIC_ADMIN_KEY_2"):
+                from ..live_limits import require_claude_api2_report
 
-            spent = require_claude_api2_report()
-            if ledger.group_used_with_bill("claude-api2", spent) > limit:
-                raise RuntimeError("claude-api2 monthly limit reached")
+                spent = require_claude_api2_report()
+                if ledger.group_used_with_bill("claude-api2", spent) > limit:
+                    raise RuntimeError("claude-api2 monthly limit reached")
 
         return asyncio.run(self._run(ctx))
 
