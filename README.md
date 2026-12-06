@@ -215,3 +215,9 @@ bwrap: `isolated` refused). Windows: not supported (`fcntl`).
 ## License
 
 MIT
+
+---
+**Need this adapted to your stack?**
+I offer paid, fixed-scope integration, runtime reliability, and AI architecture audits ($450 60-min audit or sprint).
+Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min | vLLM Autotuner Kit: https://tommaso83.gumroad.com/l/vllm-autotuner-kit
+Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
