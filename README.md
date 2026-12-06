@@ -219,5 +219,12 @@ MIT
 ---
 **Need this adapted to your stack?**
 I offer paid, fixed-scope integration, runtime reliability, and AI architecture audits ($450 60-min audit or sprint).
-Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min | vLLM Autotuner Kit: https://tommaso83.gumroad.com/l/vllm-autotuner-kit
+Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min
 Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
+
+### Production Dev-Kits
+
+- [arvos-todo Lite: Multi-Agent Task Harness](https://tommaso83.gumroad.com/l/arvos-todo-lite) (EUR 39)
+- [MCP Server Security & Prompt-Injection Auditor](https://tommaso83.gumroad.com/l/mcp-security-auditor) (EUR 79)
+- [Self-Hosted Hybrid LLM Gateway + CI Eval Runner](https://tommaso83.gumroad.com/l/hybrid-llm-gateway) (EUR 79)
+- Full catalog: https://tedin7.github.io/
