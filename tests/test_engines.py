@@ -63,6 +63,24 @@ def test_opencode_quota_error_is_recognised():
     assert state["quota"] and "credits" in state["error"]
 
 
+def test_opencode_argv_uses_pid_unshare_when_available(monkeypatch):
+    import threading
+    from pathlib import Path
+    from subtask.engines import opencode as oc
+    from subtask.engines.base import RunContext
+
+    monkeypatch.setattr(oc, "_pid_unshare_prefix", lambda: ("unshare", "--pid", "--fork", "--mount-proc", "--kill-child"))
+    ctx = RunContext("st-x", {"cwd": "/tmp"}, "hi", None, 1, Path("/tmp"), print, threading.Event(), None, {})
+    argv = oc.OpenCode().argv(ctx)
+    assert argv[:5] == ["unshare", "--pid", "--fork", "--mount-proc", "--kill-child"]
+    assert "opencode" in argv and argv[-2:] == ["--", "hi"]
+
+    iso_ctx = RunContext(
+        "st-x", {"cwd": "/tmp", "policy": "isolated"}, "hi", None, 1, Path("/tmp"), print, threading.Event(), None, {}
+    )
+    assert oc.OpenCode().argv(iso_ctx)[0] == "opencode"
+
+
 def test_codex_usage_limit_is_recognised_with_reset_time():
     from subtask.engines.codex import Codex
 

@@ -2,9 +2,30 @@
 
 from __future__ import annotations
 
+import functools
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from .base import Capabilities, CliAdapter, RunContext, describe_command, json_line, short_command
+
+
+@functools.lru_cache(maxsize=1)
+def _pid_unshare_prefix() -> tuple[str, ...]:
+    """Isolate OpenCode's PID namespace so scripts cannot signal host processes (T-1005921)."""
+    if sys.platform != "linux" or not shutil.which("unshare"):
+        return ()
+    try:
+        done = subprocess.run(
+            ["unshare", "--pid", "--fork", "--mount-proc", "--kill-child", "true"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ()
+    return ("unshare", "--pid", "--fork", "--mount-proc", "--kill-child") if done.returncode == 0 else ()
 
 
 class OpenCode(CliAdapter):
@@ -41,7 +62,8 @@ class OpenCode(CliAdapter):
             argv += ["--model", model]
         if ctx.resume:
             argv += ["--session", ctx.resume] if ctx.resume != "continue" else ["--continue"]
-        return argv + ["--", ctx.prompt]
+        prefix = () if ctx.spec.get("policy") in ("isolated", "untrusted") else _pid_unshare_prefix()
+        return [*prefix, *argv, "--", ctx.prompt]
 
     def parse(self, line: str, state: dict) -> str | None:
         event = json_line(line)
