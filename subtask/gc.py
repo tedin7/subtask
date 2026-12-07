@@ -133,7 +133,7 @@ def du() -> dict:
 
 
 # T-7258b: ".reports" holds job reports. Nothing in the copy records that the coordinator
-# collected them (raccogli_rapporto only copies out), so a non-empty .reports always keeps the copy.
+# collected them (raccogli_rapporto only copies out), so an unversioned file there keeps the copy until the receipt (T-1008703: versioned ones do not).
 REPORTS = ".reports"
 
 # Ignored entries that tools regenerate: they do not hold user work.
@@ -184,13 +184,28 @@ def _git(path: str, *args: str) -> subprocess.CompletedProcess | None:
 RECEIPT = ".collected"
 
 
-def _reports_collected(reports: Path) -> bool:
-    """True if `.reports` is absent or empty, or holds a receipt newer than every report.
+def _versioned_reports(path: str) -> set[str] | None:
+    """Files under `.reports` that git tracks and checks for changes; None if git cannot tell.
 
+    `ls-files -v` tags them "H". Skip-worktree ("S") and assume-unchanged (lowercase) entries are
+    left out: `git status` does not report their edits.
+    """
+    listed = _git(path, "ls-files", "-v", "-z", "--", REPORTS)
+    if listed is None or listed.returncode != 0:
+        return None
+    return {item[2:] for item in listed.stdout.split("\0") if item.startswith("H ")}
+
+
+def _reports_collected(path: str) -> bool:
+    """True if `.reports` holds nothing to lose, or a receipt newer than every report.
+
+    Versioned files are not reports: the repository has them, and `git status` guards their edits.
     A collector that copied the reports elsewhere writes a regular file `.reports/.collected`
     (any content, e.g. time and destination) after the copy. Only its modification time is read.
     A report changed after the receipt, a symlink or any unreadable entry means: keep.
     """
+    root = Path(path)
+    reports = root / REPORTS
     try:
         if reports.is_symlink():
             return False
@@ -198,20 +213,28 @@ def _reports_collected(reports: Path) -> bool:
             return True
         if not reports.is_dir():
             return False
+        tracked = _versioned_reports(path)
+        if tracked is None:
+            return False
         newest = 0
         receipt = None
-        for entry in reports.iterdir():
+        pending = list(reports.iterdir())
+        while pending:
+            entry = pending.pop()
+            name = entry.relative_to(root).as_posix()
             info = entry.lstat()
-            if entry.name == RECEIPT:
-                if not stat.S_ISREG(info.st_mode):
-                    return False
-                receipt = info.st_mtime_ns
-            elif stat.S_ISREG(info.st_mode):
-                newest = max(newest, info.st_mtime_ns)
-            else:
+            if name in tracked and not stat.S_ISDIR(info.st_mode):
+                continue
+            if stat.S_ISDIR(info.st_mode) and any(t.startswith(name + "/") for t in tracked):
+                pending.extend(entry.iterdir())
+            elif not stat.S_ISREG(info.st_mode):
                 return False
+            elif entry == reports / RECEIPT:
+                receipt = info.st_mtime_ns
+            else:
+                newest = max(newest, info.st_mtime_ns)
         if newest == 0:
-            return True  # nothing but, possibly, a receipt
+            return True  # nothing but versioned files and, possibly, a receipt
         return receipt is not None and receipt >= newest
     except OSError:
         return False
@@ -227,7 +250,7 @@ def worktree_clean(path: str) -> bool | None:
     if not Path(path).exists():
         return None
     # Reports are kept until the collector leaves a receipt (see _reports_collected).
-    if not _reports_collected(Path(path) / ".reports"):
+    if not _reports_collected(path):
         return False
     status = _git(path, "status", "--porcelain")
     if status is None or status.returncode != 0 or status.stdout.strip():
@@ -237,7 +260,7 @@ def worktree_clean(path: str) -> bool | None:
         return False
     for line in ignored.stdout.splitlines():
         parts = Path(line.rstrip("/")).parts
-        if parts[:1] == (".reports",):
+        if parts[:1] == (REPORTS,):
             continue  # already judged by _reports_collected
         if not _regenerable(Path(path), line):
             return False

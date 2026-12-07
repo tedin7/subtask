@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 
 from .test_gc_regenerable import _worktree
@@ -59,4 +60,44 @@ def test_receipt_must_be_a_regular_file(home, tmp_path):
 
     wt, reports, report = _job_with_reports(home, tmp_path, "st-linkreceipt")
     (reports / ".collected").symlink_to(report)
+    assert gc.worktree_clean(str(wt)) is False
+
+
+def _commit_reports(wt, *names):
+    for name in names:
+        file = wt / ".reports" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("versioned")
+        subprocess.run(["git", "-C", str(wt), "add", "-f", f".reports/{name}"], check=True)
+    ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "-C", str(wt), *ident, "commit", "-qm", "reports"], check=True)
+
+
+def test_versioned_clean_reports_do_not_keep_the_copy(home, tmp_path):
+    from subtask import gc
+
+    wt, _reports, report = _job_with_reports(home, tmp_path, "st-versioned")
+    report.unlink()
+    _commit_reports(wt, "STORICO.md", "old/città.md")
+    assert gc.worktree_clean(str(wt)) is True
+
+
+def test_new_report_beside_versioned_ones_keeps_the_copy(home, tmp_path):
+    from subtask import gc
+
+    wt, _reports, _report = _job_with_reports(home, tmp_path, "st-mixed")
+    _commit_reports(wt, "old/STORICO.md")
+    assert gc.worktree_clean(str(wt)) is False
+
+
+def test_hidden_edit_of_versioned_report_keeps_the_copy(home, tmp_path):
+    from subtask import gc
+
+    wt, reports, report = _job_with_reports(home, tmp_path, "st-skip")
+    report.unlink()
+    _commit_reports(wt, "STORICO.md")
+    subprocess.run(
+        ["git", "-C", str(wt), "update-index", "--skip-worktree", ".reports/STORICO.md"], check=True
+    )
+    (reports / "STORICO.md").write_text("edit that git status does not show")
     assert gc.worktree_clean(str(wt)) is False
