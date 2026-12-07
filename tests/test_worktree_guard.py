@@ -150,3 +150,16 @@ def test_cleanup_command_keeps_proofs_named_by_a_script_and_prunes_only_caches(h
     assert "not removed" in out
     assert (cwd / "artifacts" / "audit.json").read_text() == "proof\n"
     assert not (cwd / "node_modules").exists()
+
+
+def test_cleanup_works_when_source_copy_was_removed(home, tmp_path):
+    from subtask import core, jobs
+
+    repo = _repo(tmp_path / "repo")
+    copy = tmp_path / "copy"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(copy)], check=True)
+    job = _job(home, copy, "echo done")
+    subprocess.run(["git", "-C", str(repo), "worktree", "remove", str(copy)], check=True)
+
+    assert "worktree removed" in core.cleanup(job)
+    assert not Path(jobs.spec(job)["cwd"]).exists()

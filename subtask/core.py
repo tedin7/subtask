@@ -1343,8 +1343,12 @@ def cleanup(job_id: str) -> str:
     blocker = worktree_guard.removal_blocker(sp)
     if blocker:
         return f"{job_id}: {blocker}"
+    repo = sp["repo"]
+    if not Path(repo).is_dir():
+        # The job was started from a linked worktree since removed: the job worktree still knows the shared git dir.
+        repo = sp["cwd"]
     done = subprocess.run(
-        ["git", "-C", sp["repo"], "worktree", "remove", sp["cwd"]],
+        ["git", "-C", repo, "worktree", "remove", sp["cwd"]],
         capture_output=True,
         text=True,
         check=False,
