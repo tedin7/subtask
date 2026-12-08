@@ -36,6 +36,22 @@ def test_ignored_node_modules_does_not_block_cleanup(tmp_path):
     assert not wt.exists()
 
 
+def test_husky_generated_hooks_do_not_block_cleanup_and_survive_pruning(tmp_path):
+    from subtask import gc
+
+    _repo, wt = _worktree(tmp_path)
+    hooks = wt / ".husky" / "_"
+    hooks.mkdir(parents=True)
+    (wt / ".husky" / "pre-push").write_text("x")  # husky repos version their hooks beside `_`
+    _git("-C", str(wt), "add", ".husky/pre-push")
+    _git("-C", str(wt), "commit", "-qm", "hooks")
+    (hooks / ".gitignore").write_text("*\n")
+    (hooks / "pre-push").write_text("x")
+    assert gc.worktree_clean(str(wt)) is True
+    gc.prune_regenerable(str(wt))
+    assert (hooks / "pre-push").exists()  # a copy kept for other reasons still runs its pre-push
+
+
 def test_other_ignored_files_dirty_tree_and_missing_dir_still_block(tmp_path):
     from subtask import gc
 
