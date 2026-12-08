@@ -12,6 +12,7 @@ import json
 import math
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -48,6 +49,21 @@ def _git(repo: str, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", repo, *args], capture_output=True, text=True, check=True
     ).stdout.strip()
+
+
+def _prepare_push_hook(git_dir: str, workdir: str) -> None:
+    """A new worktree lacks Husky's generated .husky/_, so git would push with no hook.
+
+    Only the pre-push dispatcher: commit hooks need node dependencies the worktree does not have.
+    """
+    source, target = Path(git_dir).parent / ".husky" / "_", Path(workdir, ".husky", "_")
+    if target.exists() or not Path(workdir, ".husky", "pre-push").is_file():
+        return
+    if not (source / "pre-push").is_file():
+        return
+    target.mkdir()
+    for name in (".gitignore", "h", "pre-push"):
+        shutil.copy2(source / name, target / name)
 
 
 def _fresh_base(repo: str, base: str, note=None) -> str:
@@ -443,6 +459,7 @@ def start(
                 _git(repo, "worktree", "add", "-q", "-b", branch, workdir, base)
                 git_dir = str(Path(repo, _git(repo, "rev-parse", "--git-common-dir")).resolve())
                 _exclude_reports(git_dir)
+                _prepare_push_hook(git_dir, workdir)
             except subprocess.CalledProcessError as exc:
                 raise _Compensate(f"worktree not created: {exc.stderr.strip()[:200]}") from exc
             if readonly:
