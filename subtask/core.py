@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import os
 import secrets
@@ -61,9 +62,12 @@ def _prepare_push_hook(git_dir: str, workdir: str) -> None:
         return
     if not (source / "pre-push").is_file():
         return
-    target.mkdir()
-    for name in (".gitignore", "h", "pre-push"):
-        shutil.copy2(source / name, target / name)
+    try:
+        target.mkdir()
+        for name in (".gitignore", "h", "pre-push"):
+            shutil.copy2(source / name, target / name)
+    except OSError as exc:  # an incomplete install must not stop the job
+        logging.getLogger(__name__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
 
 
 def _fresh_base(repo: str, base: str, note=None) -> str:

@@ -34,3 +34,13 @@ def test_push_from_a_new_worktree_runs_the_project_pre_push(tmp_path):
 
     assert push.returncode != 0 and "refused-by-project" in push.stderr
     assert git(work, "status", "--porcelain").stdout == ""
+
+
+def test_incomplete_husky_install_does_not_stop_the_job(tmp_path):
+    generated = tmp_path / "repo" / ".husky" / "_"
+    generated.mkdir(parents=True)
+    (generated / "pre-push").write_text("")
+    (tmp_path / "work" / ".husky").mkdir(parents=True)
+    (tmp_path / "work" / ".husky" / "pre-push").write_text("exit 0\n")
+
+    core._prepare_push_hook(str(tmp_path / "repo" / ".git"), str(tmp_path / "work"))
