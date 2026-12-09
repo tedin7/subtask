@@ -257,24 +257,10 @@ def read_opencode() -> dict:
 
 
 def read_agy() -> dict:
-    """Antigravity CLI subscription quota from `agy usage`."""
-    import shutil
-    import subprocess
+    """Antigravity CLI subscription quota from `agy usage` (shared cache with Agy.capacity)."""
+    from .engines.agy import probe_usage
 
-    from .engines.agy import parse_usage_output
-
-    exe = shutil.which("agy") or "agy"
-    done = subprocess.run(
-        [exe, "usage"],
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT,
-        check=False,
-        stdin=subprocess.DEVNULL,
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"agy usage exited {done.returncode}")
-    cap = parse_usage_output(done.stdout or done.stderr or "")
+    cap = probe_usage(timeout=TIMEOUT)
     if cap.value is None:
         raise ValueError("no usage figures in agy usage")
     return {"used_percent": round(100.0 - cap.value, 1), "note": cap.note}

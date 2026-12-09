@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import re
 import shutil
@@ -11,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
+
+AGY_USAGE_CACHE_TTL_S = 600.0
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 _USAGE_LINE_RE = re.compile(
@@ -100,6 +104,108 @@ def _record_error(state: dict, err: str) -> None:
         state["error_kind"] = "quota exhausted"
 
 
+def _usage_cache_ttl() -> float:
+    raw = os.environ.get("SUBTASK_AGY_USAGE_CACHE_S", "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return AGY_USAGE_CACHE_TTL_S
+
+
+def _usage_cache_path() -> Path:
+    from .. import live_limits
+
+    return live_limits.CACHE_FILE.parent / "agy-usage-cache.json"
+
+
+def _read_cached_usage(cache_path: Path, ttl: float) -> Capacity | None:
+    if ttl <= 0:
+        return None
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    ts = data.get("ts")
+    val = data.get("value")
+    if not isinstance(ts, (int, float)) or not isinstance(val, (int, float)):
+        return None
+    if time.time() - float(ts) >= ttl:
+        return None
+    resets = data.get("resets_at")
+    return Capacity(
+        float(val),
+        str(data.get("unit") or "pct_free"),
+        str(data.get("source") or "agy usage"),
+        float(ts),
+        str(data.get("confidence") or "high"),
+        str(data.get("note") or ""),
+        resets_at=float(resets) if isinstance(resets, (int, float)) else None,
+    )
+
+
+def _write_cached_usage(cache_path: Path, cap: Capacity) -> None:
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "value": cap.value,
+            "unit": cap.unit,
+            "source": cap.source,
+            "ts": cap.ts,
+            "confidence": cap.confidence,
+            "note": cap.note,
+            "resets_at": cap.resets_at,
+        }
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(cache_path)
+    except OSError:
+        pass
+
+
+def probe_usage(*, binary: str = "agy", timeout: float = 15.0, force: bool = False) -> Capacity:
+    """Read `agy usage` through a shared file-locked cache so engines/limits do not stampede."""
+    ttl = 0.0 if force else _usage_cache_ttl()
+    cache_path = _usage_cache_path()
+    cached = _read_cached_usage(cache_path, ttl)
+    if cached is not None:
+        return cached
+
+    def _run_probe() -> Capacity:
+        exe = shutil.which(binary) or binary
+        done = subprocess.run(
+            [exe, "usage"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        if done.returncode != 0:
+            raise RuntimeError(f"agy usage exited {done.returncode}")
+        cap = parse_usage_output(done.stdout or done.stderr or "")
+        _write_cached_usage(cache_path, cap)
+        return cap
+
+    if ttl <= 0:
+        return _run_probe()
+
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        with (cache_path.with_suffix(".lock")).open("a", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            cached = _read_cached_usage(cache_path, ttl)
+            if cached is not None:
+                return cached
+            return _run_probe()
+    except OSError:
+        return _run_probe()
+
+
 class Agy(CliAdapter):
     name = "agy"
     family = "agy"
@@ -134,20 +240,9 @@ class Agy(CliAdapter):
         return "unknown"
 
     def capacity(self) -> Capacity:
-        exe = shutil.which(self.binary) or self.binary
         try:
-            done = subprocess.run(
-                [exe, "usage"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-                stdin=subprocess.DEVNULL,
-            )
-            if done.returncode != 0:
-                raise ValueError(f"agy usage exited {done.returncode}")
-            return parse_usage_output(done.stdout or done.stderr or "")
-        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return probe_usage(binary=self.binary, timeout=15.0)
+        except (OSError, subprocess.TimeoutExpired, ValueError, RuntimeError):
             return Capacity(None, "pct_free", "agy usage", time.time(), "none", "agy usage unavailable")
 
     def argv(self, ctx: RunContext) -> list[str]:

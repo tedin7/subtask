@@ -294,6 +294,26 @@ def test_live_limits_read_agy_and_alignment(monkeypatch):
     assert "72% free" in reading["note"]
 
 
+def test_agy_usage_cache_shared_between_capacity_and_live_limits(monkeypatch):
+    calls = 0
+
+    def fake_run(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(returncode=0, stdout=TSV_USAGE_SAMPLE, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    adapter = Agy()
+    cap1 = adapter.capacity()
+    reading = live_limits.read_agy()
+    cap2 = adapter.capacity()
+
+    assert calls == 1
+    assert cap1.value == 72.0
+    assert cap2.value == 72.0
+    assert reading["used_percent"] == 28.0
+
+
 def test_registry_and_policy_for_agy():
     registry.reset()
     adapter = registry.get("agy")
