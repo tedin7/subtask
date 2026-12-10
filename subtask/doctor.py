@@ -22,23 +22,31 @@ def _check(name: str, ok: bool | None, detail: str) -> dict:
 
 
 def engines() -> list[dict]:
+    from concurrent.futures import ThreadPoolExecutor
+
     from .engines import registry
 
-    out = []
-    for name, adapter in registry.all_engines().items():
+    items = list(registry.all_engines().items())
+
+    def _one(item: tuple[str, object]) -> dict:
+        name, adapter = item
         probe = adapter.probe()
-        out.append(
-            {
-                "engine": name,
-                "installed": probe.installed,
-                "version": probe.version,
-                "compatible": probe.compatible,
-                "auth": probe.auth,
-                "problems": probe.problems,
-                "capabilities": adapter.capabilities.as_dict(),
-                "capacity": adapter.capacity().as_dict() if probe.installed else None,
-            }
-        )
+        return {
+            "engine": name,
+            "installed": probe.installed,
+            "version": probe.version,
+            "compatible": probe.compatible,
+            "auth": probe.auth,
+            "problems": probe.problems,
+            "capabilities": adapter.capabilities.as_dict(),
+            "capacity": adapter.capacity().as_dict() if probe.installed else None,
+        }
+
+    if len(items) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(items))) as pool:
+            out = list(pool.map(_one, items))
+    else:
+        out = [_one(item) for item in items]
     for err in registry.plugin_errors():
         out.append({"engine": "plugin", "installed": False, "problems": [err]})
     return out

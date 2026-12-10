@@ -11,6 +11,7 @@ import fcntl
 import re
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from . import config, jobs
@@ -140,8 +141,8 @@ def key_rejected_by_report(key_name: str) -> bool:
     return isinstance(entry, dict) and "HTTP Error 401" in str(entry.get("note", ""))
 
 
-def _hint(engine: str) -> dict | None:
-    hint = jobs.read_json(_hints()).get(engine)
+def _hint(engine: str, hints: dict | None = None) -> dict | None:
+    hint = (jobs.read_json(_hints()) if hints is None else hints).get(engine)
     if not hint:
         return None
     until = hint.get("until")
@@ -154,18 +155,27 @@ def snapshot(refresh: bool = False) -> dict[str, dict]:
         cached = jobs.read_json(cache)
         if cached.get("v") == 2:
             return cached["engines"]
-    out: dict[str, dict] = {}
-    for name, adapter in registry.all_engines().items():
+    all_eng = list(registry.all_engines().items())
+    hints = jobs.read_json(_hints())
+
+    def _probe_one(item: tuple[str, object]) -> tuple[str, dict]:
+        name, adapter = item
         try:
             reading = adapter.capacity().as_dict()
         except Exception as exc:  # noqa: BLE001 - one broken source must not hide the others
             reading = {"value": None, "unit": "pct_free", "source": "error", "ts": time.time(),
                        "confidence": "none", "note": f"{type(exc).__name__}: {exc}"[:120]}  # fmt: skip
-        hint = _hint(name)
+        hint = _hint(name, hints)
         if hint:
             reading = {**reading, "value": 0.0, "confidence": "high", "source": "last run: quota exhausted",
                        "note": hint["message"], "ts": hint["seen"], "resets_at": hint.get("until")}  # fmt: skip
-        out[name] = reading
+        return name, reading
+
+    if len(all_eng) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(all_eng))) as pool:
+            out = dict(pool.map(_probe_one, all_eng))
+    else:
+        out = dict(_probe_one(item) for item in all_eng)
     config.HOME.mkdir(parents=True, exist_ok=True)
     jobs.write_json(cache, {"v": 2, "engines": out})  # atomic: parallel readers never see half a file
     return out

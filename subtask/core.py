@@ -592,7 +592,7 @@ def _degrade(tier: str) -> tuple[str, str | None]:
 
 def _free_port() -> int:
     """The lowest SUBTASK_PORT from PORT_BASE that no active job holds."""
-    used = {jobs.spec(j).get("port") for j in jobs.all_jobs() if jobs.status(j).get("state") in jobs.ACTIVE}
+    used = {jobs.spec(j).get("port") for j in admission.active()}
     port = PORT_BASE
     while port in used:
         port += 1
