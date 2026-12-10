@@ -18,6 +18,9 @@ DISABLED_PLUGINS = {
     "subtask@subtask": False,
     "basedpyright@claude-code-lsps": False,
     "pyright@claude-code-lsps": False,
+    "rust-analyzer-lsp@claude-plugins-official": False,
+    "stripe@claude-plugins-official": False,
+    "security-guidance@claude-plugins-official": False,
     "modern-web-guidance@googlechrome": False,
 }
 SUMMARY_RULE = (
