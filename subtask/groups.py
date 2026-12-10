@@ -162,11 +162,16 @@ def _substitute(value: object, ids: dict[str, str]) -> object:
     return value
 
 
-def _ok(job_id: str) -> bool | None:
+def _ok(job_id: str, status_cache: dict[str, dict] | None = None) -> bool | None:
     """True succeeded, False ended otherwise, None not ended yet."""
     from . import verifier
 
-    st = jobs.status(job_id)
+    if status_cache is not None and job_id in status_cache:
+        st = status_cache[job_id]
+    else:
+        st = jobs.status(job_id)
+        if status_cache is not None:
+            status_cache[job_id] = st
     if st.get("state") not in jobs.FINAL or verifier.pending(st):
         return None
     v = st.get("verification")
@@ -358,17 +363,23 @@ def _row_line(row: dict) -> str:
     return f"{row['alias']} → {row['job']}"
 
 
-def summary(group_id: str) -> str:
-    rows = read(group_id).get("tasks", [])
-    done = sum(1 for r in rows if r.get("job") and _ok(r["job"]) is not None)
+def summary(
+    group_id: str,
+    *,
+    data: dict | None = None,
+    status_cache: dict[str, dict] | None = None,
+) -> str:
+    rows = (data if data is not None else read(group_id)).get("tasks", [])
+    done = sum(1 for r in rows if r.get("job") and _ok(r["job"], status_cache) is not None)
     waiting = sum(1 for r in rows if r["state"] == "pending")
     skipped = sum(1 for r in rows if r["state"] == "skipped")
     return f"{len(rows)} tasks: {done} ended, {len(rows) - done - waiting - skipped} running, {waiting} queued, {skipped} skipped"
 
 
 def lines(group_id: str) -> list[str]:
-    return [f"{group_id} · {summary(group_id)}"] + [
-        _row_line(r) for r in read(group_id).get("tasks", []) if r["state"] != "started"
+    g = read(group_id)
+    return [f"{group_id} · {summary(group_id, data=g)}"] + [
+        _row_line(r) for r in g.get("tasks", []) if r["state"] != "started"
     ]
 
 

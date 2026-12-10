@@ -136,9 +136,35 @@ def _summary(month: str) -> tuple[float, dict[str, dict], set[str]]:
     return settled, open_, closed
 
 
+def _committed_cache_path(month: str) -> Path:
+    return _dir() / f".committed-{month}.json"
+
+
 def _committed(month: str) -> float:
+    path = _dir() / f"{month}.jsonl"
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return 0.0
+    sig = [st.st_ino, st.st_size, st.st_mtime_ns]
+    cache_path = _committed_cache_path(month)
+    try:
+        cached = json.loads(cache_path.read_text())
+        if isinstance(cached, dict) and cached.get("sig") == sig:
+            val = _usd(cached.get("committed"))
+            if val is not None:
+                return val
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
     settled, open_, _ = _summary(month)
-    return settled + sum(_usd(r.get("usd")) or 0.0 for r in open_.values())
+    total = settled + sum(_usd(r.get("usd")) or 0.0 for r in open_.values())
+    try:
+        tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"sig": sig, "committed": total}))
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+    return total
 
 
 def _group_parts(month: str, group: str) -> tuple[float, float, float]:

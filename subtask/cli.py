@@ -16,20 +16,34 @@ routing and watch. MCP `engines` returns capacity plus spend in one call.
 
 from __future__ import annotations
 
-import argparse
 import json
-import re
 import sys
-from datetime import UTC
 from pathlib import Path
 
-from . import __version__, core
+from . import __version__
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+_TIERS = ("auto", "fast", "balanced", "deep", "free_only")
+
+
+def _core():
+    mod = globals().get("core")
+    if mod is None:
+        from . import core as mod
+
+        globals()["core"] = mod
+    return mod
+
+
+def __getattr__(name: str):
+    if name == "core":
+        return _core()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def installed_commit() -> str:
     """Read the immutable VCS revision of this installation, when recorded."""
+    import re
     from importlib import metadata  # 20 ms: only --version needs it, not every command
 
     try:
@@ -48,21 +62,30 @@ def installed_commit() -> str:
         return "unknown"
 
 
-class _Parser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
-        # A mistyped key flag must not echo the credential back into logs.
-        if "jev" in sys.argv[1:]:
-            message = "opzioni Jev non valide; usa subtask jev --help. Inserisci la chiave solo nel setup o su stdin"
-        super().error(message)
-
-
 def main() -> int:
+    import argparse
+
+    class _VersionAction(argparse.Action):
+        """Defer installed_commit() (importlib.metadata, ~35 ms) until --version is actually passed."""
+
+        def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help=None):
+            super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
+
+        def __call__(self, parser, namespace, values, option_string=None):
+            print(f"{parser.prog} {__version__} (commit {installed_commit()})")
+            parser.exit()
+
+    class _Parser(argparse.ArgumentParser):
+        def error(self, message: str) -> None:
+            # A mistyped key flag must not echo the credential back into logs.
+            if "jev" in sys.argv[1:]:
+                message = "opzioni Jev non valide; usa subtask jev --help. Inserisci la chiave solo nel setup o su stdin"
+            super().error(message)
+
     p = _Parser(prog="subtask", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     from .install import commands as install_commands  # after the parser line: bench/jev_real_cases edits it
 
-    p.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__} (commit {installed_commit()})"
-    )
+    p.add_argument("--version", action=_VersionAction, help="show program's version number and exit")
     sub = p.add_subparsers(dest="cmd", required=True)
     pl = sub.add_parser("plan", help="preview JSON tasks, then launch immutable plan once")
     pl.add_argument("--tasks-file", help="JSON task list; - reads stdin")
@@ -80,7 +103,7 @@ def main() -> int:
     s.add_argument("--max-usd", type=float)
     s.add_argument("--max-turns", type=int, default=60)
     s.add_argument("--effort", default="medium")
-    s.add_argument("--tier", choices=list(core.TIERS), default="auto")
+    s.add_argument("--tier", choices=list(_TIERS), default="auto")
     s.add_argument("--fast", action="store_true", help="fast tier: effort=low + Codex ultrafast service tier")
     s.add_argument("--model")
     s.add_argument("--no-sandbox", action="store_true")
@@ -186,6 +209,9 @@ def main() -> int:
     if a.cmd in ("install", "uninstall") or (a.cmd == "doctor" and a.client):
         return install_commands.run(a)
 
+    if a.cmd in ("plan", "start", "wait", "status", "result", "reply", "stop", "cleanup", "engines", "board", "steer", "inspect", "limits", "spend"):
+        core = _core()
+
     if a.cmd == "plan":
         if a.launch and not a.plan_id:
             p.error("--launch needs --id")
@@ -267,7 +293,7 @@ def main() -> int:
 
         cached = None if a.refresh else gc.read_du_cache()
         if cached:
-            from datetime import datetime
+            from datetime import UTC, datetime
 
             print(f"cached measurement: {datetime.fromtimestamp(cached[0], UTC).isoformat()}", flush=True)
             parts = cached[1].items()
@@ -346,10 +372,47 @@ def _plain_status(args: list[str]) -> bool:
     return args[:1] == ["status"] and len(args) <= 2 and not any(a.startswith("-") for a in args[1:])
 
 
+def _plain_board(args: list[str]) -> tuple[bool, int] | None:
+    """`subtask board [--json] [--limit N]`: polled every 3 s by OpenCode; skips full parser & install imports."""
+    if args[:1] != ["board"]:
+        return None
+    as_json = False
+    limit = 10
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a == "--json":
+            as_json = True
+            i += 1
+        elif a == "--limit" and i + 1 < len(args):
+            try:
+                limit = int(args[i + 1])
+            except ValueError:
+                return None
+            i += 2
+        elif a.startswith("--limit="):
+            try:
+                limit = int(a.split("=", 1)[1])
+            except ValueError:
+                return None
+            i += 1
+        else:
+            return None
+    return as_json, limit
+
+
 def run() -> int:
     try:
         if _plain_status(sys.argv[1:]):
-            print(core.status(sys.argv[2] if len(sys.argv) > 2 else None))
+            print(_core().status(sys.argv[2] if len(sys.argv) > 2 else None))
+            return 0
+        board_args = _plain_board(sys.argv[1:])
+        if board_args is not None:
+            as_json, limit = board_args
+            c = _core()
+            out = json.dumps(c.board_data(limit)) if as_json else c.board(limit)
+            if out:
+                print(out)
             return 0
         return main()
     except ValueError as exc:  # bad id or argument: one line, no traceback

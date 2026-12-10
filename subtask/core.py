@@ -8,8 +8,8 @@ after admission compensates: release the reservation, free the slot.
 from __future__ import annotations
 
 import base64
+import heapq
 import json
-import logging
 import math
 import os
 import secrets
@@ -67,6 +67,8 @@ def _prepare_push_hook(git_dir: str, workdir: str) -> None:
         for name in (".gitignore", "h", "pre-push"):
             shutil.copy2(source / name, target / name)
     except OSError as exc:  # an incomplete install must not stop the job
+        import logging
+
         logging.getLogger(__name__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
 
 
@@ -643,8 +645,7 @@ def _line(job_id: str) -> str:
 
     st, sp = auto_review.current(job_id, jobs.status(job_id)), jobs.spec(job_id)
     age = int((time.time() - sp.get("created", time.time())) / 60)
-    adapter = registry.get(sp.get("engine", ""))
-    cost = f"{st.get('cost_usd', 0):.3f}$" if adapter and adapter.capabilities.paid else "-"
+    cost = f"{st.get('cost_usd', 0):.3f}$" if registry.is_paid(sp.get("engine", "")) else "-"
     final = st.get("state") in jobs.FINAL
     extra = (
         st.get("error")
@@ -1445,22 +1446,39 @@ def board_data(limit: int = 10) -> dict:
     """What a client panel shows: active groups with their queue, recent jobs, verify and budget."""
     from . import groups
 
+    status_cache: dict[str, dict] = {}
     gdir = config.HOME / "groups"
     group_rows = []
     if gdir.is_dir():
-        for path in sorted(gdir.glob("grp-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
-            g = groups.read(path.stem)
+        newest_groups = []
+        try:
+            with os.scandir(gdir) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.startswith("grp-") and name.endswith(".json"):
+                        try:
+                            newest_groups.append((entry.stat().st_mtime, name[:-5]))
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+        for _, gid in heapq.nlargest(limit, newest_groups):
+            g = groups.read(gid)
             tasks = g.get("tasks", [])
             group_rows.append({
-                "id": path.stem, "kind": g.get("kind"), "label": g.get("label"),
-                "summary": groups.summary(path.stem),
+                "id": gid, "kind": g.get("kind"), "label": g.get("label"),
+                "summary": groups.summary(gid, data=g, status_cache=status_cache),
                 "tasks": [{"alias": t["alias"], "state": t["state"], "job": t.get("job"),
                            "depends_on": t.get("depends_on", []), "why": t.get("why", ""),
                            "expanded_from": t.get("expanded_from")} for t in tasks],
             })  # fmt: skip
     job_rows = []
     for job_id in jobs.newest_jobs(limit):
-        st, sp = jobs.status(job_id), jobs.spec(job_id)
+        st = status_cache.get(job_id)
+        if st is None:
+            st = jobs.status(job_id)
+            status_cache[job_id] = st
+        sp = jobs.spec(job_id)
         tried = [a for a in st.get("attempts") or [] if a.get("verification")]
         v = st.get("verification") or {}
         job_rows.append({

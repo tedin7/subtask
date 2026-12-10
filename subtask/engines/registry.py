@@ -131,6 +131,32 @@ def plugin_errors() -> tuple[str, ...]:
     return _all()[1]
 
 
+BUILTIN_PAID: dict[str, bool] = {
+    "sonnet-api": True,
+    "haiku-api": True,
+    "opus-api": True,
+    "sonnet-api2": True,
+    "haiku-api2": True,
+    "opus-api2": True,
+    "codex": False,
+    "openai": True,
+    "kimi": False,
+    "opencode-go": False,
+    "opencode": False,
+    "dsh": True,
+    "agy": False,
+}
+
+
+def is_paid(name: str) -> bool:
+    """Return whether `name` is a paid engine without importing built-in adapter modules."""
+    paid = BUILTIN_PAID.get(name)
+    if paid is not None:
+        return paid
+    adapter = get(name)
+    return bool(adapter and adapter.capabilities.paid)
+
+
 def get(name: str) -> Adapter | None:
     # A plugin can never take a built-in name (_all refuses it), so a built-in skips loading the rest.
     if name in BUILTINS:

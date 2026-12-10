@@ -8,18 +8,34 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import claude_plugin
-from .clients import CLIENTS, Client, InstallError
-from .doctor import doctor
-from .installer import install, uninstall
+_CLIENT_NAMES = ("claude", "codex", "kimi", "opencode")
+CHOICES = [*_CLIENT_NAMES, "all"]
 
-CHOICES = [*CLIENTS, "all"]
+
+def __getattr__(name: str):
+    if name in ("CLIENTS", "Client", "InstallError"):
+        from . import clients
+
+        return getattr(clients, name)
+    if name == "claude_plugin":
+        from . import claude_plugin
+
+        return claude_plugin
+    if name == "doctor":
+        from .doctor import doctor
+
+        return doctor
+    if name in ("install", "uninstall"):
+        from . import installer
+
+        return getattr(installer, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
     sk = sub.add_parser("install-skill", help="copy or update only SKILL.md for the agents")
     sk.add_argument("--dest", help="skills folder to write into (default: every installed client)")
-    sk.add_argument("--client", default="all", choices=["all", *CLIENTS])
+    sk.add_argument("--client", default="all", choices=["all", *_CLIENT_NAMES])
     i = sub.add_parser(
         "install", help="register the MCP server and skill in a client (plan only without --yes)"
     )
@@ -47,7 +63,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     i.add_argument("--command", help="server command to register (default: subtask-mcp next to this python)")
 
 
-def server_command(override: str | None) -> list[str]:
+def server_command(override: str | None = None) -> list[str]:
+    from .clients import InstallError
+
     if override:
         return [override]
     here = Path(sys.executable).parent / "subtask-mcp"
@@ -61,7 +79,9 @@ def server_command(override: str | None) -> list[str]:
     return [str(Path(found).absolute())]
 
 
-def _selected(name: str) -> tuple[list[Client], list[str]]:
+def _selected(name: str):
+    from .clients import CLIENTS
+
     if name != "all":
         return [CLIENTS[name]()], []
     clients = [cls() for cls in CLIENTS.values()]
@@ -69,6 +89,11 @@ def _selected(name: str) -> tuple[list[Client], list[str]]:
 
 
 def run(a: argparse.Namespace) -> int:
+    from . import claude_plugin
+    from .clients import InstallError
+    from .doctor import doctor
+    from .installer import install, uninstall
+
     clients, missing = _selected(a.client)
     use_plugin = a.scope == "user" and not getattr(a, "no_plugin", False)
     if a.cmd == "doctor":
@@ -113,6 +138,9 @@ def run(a: argparse.Namespace) -> int:
 
 
 def _plugin_mode(c) -> bool:
+    from . import claude_plugin
+    from .clients import InstallError
+
     try:
         return claude_plugin.state(c)["plugin"]
     except InstallError:

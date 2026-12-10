@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
+import stat as _stat
 import subprocess
 from pathlib import Path
 
@@ -100,15 +102,22 @@ def resolve(refs: list[str], root: str) -> str:
 MAX_FILE = 1_000_000
 
 
+_CODE_SUFFIXES = frozenset({".py", *SYMBOL})
+
+
 def _symbols(path: Path) -> list[str]:
     """Top-level names of a regular file; symlinks, FIFOs and devices are never opened."""
+    suffix = path.suffix
+    if suffix not in _CODE_SUFFIXES:
+        return []
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE:
+        st = os.lstat(path)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE:
             return []
         text = path.read_text(errors="replace")
     except OSError:
         return []
-    if path.suffix == ".py":
+    if suffix == ".py":
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError):
@@ -116,7 +125,7 @@ def _symbols(path: Path) -> list[str]:
         return [
             n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         ]
-    pattern = SYMBOL.get(path.suffix)
+    pattern = SYMBOL.get(suffix)
     return pattern.findall(text) if pattern else []
 
 
@@ -129,10 +138,16 @@ def repomap(root: str) -> str:
     cache = config.HOME / "repomap" / f"{key}.txt"
     if cache.is_file():
         return cache.read_text()
-    lines = []
+    root_path = Path(root)
+    lines: list[str] = []
+    total_len = 0
     for name in _git(root, "ls-files").splitlines():
-        symbols = _symbols(Path(root) / name)
-        lines.append(f"{name}: {', '.join(symbols[:12])}" if symbols else name)
+        symbols = _symbols(root_path / name)
+        line = f"{name}: {', '.join(symbols[:12])}" if symbols else name
+        lines.append(line)
+        total_len += len(line) + 1
+        if total_len > MAX_MAP + 1:
+            break
     text = "\n".join(lines)
     text = text[:MAX_MAP] + ("\n… map cut" if len(text) > MAX_MAP else "")
     cache.parent.mkdir(parents=True, exist_ok=True)

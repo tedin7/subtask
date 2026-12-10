@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 from . import config
-from .redact import redact
 
 VERSION = 1
 NAME = "progress.jsonl"
@@ -58,6 +57,8 @@ def _emit(
         seq = int(last.get("seq", 0)) + 1
         if source != "lifecycle" and state not in TERMINAL and seq > MAX_TRANSIENT:
             return None
+        from .redact import redact
+
         event = {
             "v": VERSION,
             "job": job_id,

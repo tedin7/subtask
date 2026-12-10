@@ -5,9 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
-import subprocess
 import sys
-import threading
 import time
 
 from . import events, jobs, procid
@@ -62,6 +60,14 @@ def prepare(
     if settings.get("mode") != "auto":
         return None
     return entry
+
+
+def __getattr__(name: str):
+    if name == "subprocess":
+        import subprocess
+
+        return subprocess
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _entry(status: dict) -> dict:
@@ -152,6 +158,8 @@ def pending(job_id: str, status: dict) -> bool:
 
 def finish(job_id: str, attempt: int, *, api_key: str | None = None) -> None:
     """Supervise an owned child; Jev gets a hard deadline even if the supervisor dies."""
+    import subprocess
+
     status = jobs.read_json(jobs.job_dir(job_id) / "status.json")
     if _entry(status).get("state") != "queued" or status.get("attempt", 1) != attempt:
         return
@@ -195,6 +203,8 @@ def _has_no_commits(job_id: str) -> bool:
 
     Any missing field or Git failure answers False: Jev then runs as before.
     """
+    import subprocess
+
     from . import delivery_review
 
     spec = jobs.read_json(jobs.job_dir(job_id) / "spec.json")
@@ -365,6 +375,8 @@ def _assessments(entry: dict) -> list[dict]:
 
 
 def main() -> int:
+    import threading
+
     # os._exit is confined to this dedicated child. A socket trickling bytes cannot
     # keep an automatic review (or the caller's wait) alive without a bound.
     watchdog = threading.Timer(TIMEOUT_S, lambda: os._exit(124))
