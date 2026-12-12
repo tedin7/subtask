@@ -431,6 +431,8 @@ def _isolated_vars(job_id: str, spec: dict, folder: Path, level: str | None) -> 
         tmp = folder / "tmp"
         tmp.mkdir(exist_ok=True)
         out["TMPDIR"] = str(tmp)
+        # A bare `tmux kill-server` in a job must not reach the user's server in /tmp/tmux-<uid>/default.
+        out["TMUX_TMPDIR"] = str(tmp)
     out.update(_shared_cargo_target(spec, level))
     return out
 
