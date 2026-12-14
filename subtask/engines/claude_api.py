@@ -6,6 +6,8 @@ import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from .. import config
@@ -38,6 +40,33 @@ PRICES_USD_M = {
     "sonnet": (2.00, 10.00, 2.50, 0.20),
     "opus": (4.00, 20.00, 5.00, 0.20),
 }
+
+
+def _adaption_bridge_url(model: str) -> str | None:
+    """Return local Adaption bridge base URL for Sonnet runs when enabled and healthy."""
+    toggle = os.environ.get("ARVOS_ADAPTION_SONNET", "on").strip().lower()
+    if toggle in ("off", "0", "false", "no"):
+        return None
+    if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("ARVOS_ADAPTION_SONNET", "").strip().lower() != "on":
+        return None
+    if "sonnet" not in (model or "").lower():
+        return None
+
+    base = os.environ.get("ARVOS_ADAPTION_BRIDGE_URL", "http://127.0.0.1:18230").rstrip("/")
+    if not base:
+        return None
+
+    health_url = f"{base}/health"
+    try:
+        with urllib.request.urlopen(health_url, timeout=1.0) as resp:  # noqa: S310
+            status = getattr(resp, "status", None)
+            if status is None and hasattr(resp, "getcode"):
+                status = resp.getcode()
+            if status == 200:
+                return base
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    return None
 
 
 def usage_cost(model: str | None, usage: dict) -> float:
@@ -187,7 +216,10 @@ class ClaudeApi(Adapter):
     def run(self, ctx: RunContext) -> Outcome:
         import asyncio  # lazy: 60+ ms at import, only the worker needs it
 
-        if self.key_name == KEY_2:  # the second key has its own limit, checked here
+        model = ctx.spec.get("model") or self.model
+        bridge_url = _adaption_bridge_url(model)
+
+        if bridge_url is None and self.key_name == KEY_2:  # the second key has its own limit, checked here
             from .. import ledger
             from ..live_limits import _ledger_spent
 
@@ -206,19 +238,33 @@ class ClaudeApi(Adapter):
                 if ledger.group_used_with_bill("claude-api2", spent) > limit:
                     raise RuntimeError("claude-api2 monthly limit reached")
 
-        return asyncio.run(self._run(ctx))
+        return asyncio.run(self._run(ctx, bridge_url=bridge_url))
 
-    async def _run(self, ctx: RunContext) -> Outcome:
+    async def _run(self, ctx: RunContext, bridge_url: str | None = None) -> Outcome:
         from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, query
 
         spec = ctx.spec
+        model = spec.get("model") or self.model
+        if bridge_url is None:
+            bridge_url = _adaption_bridge_url(model)
+
         readonly = spec.get("readonly", False)
         policy = spec.get("policy") or {}
         sandbox = not readonly and policy.get("level", "sandbox") != "worktree"
         stderr_lines: list[str] = []
+        run_env = {**ctx.env, **api_env(self.key_name, readonly=readonly, cwd=spec.get("cwd"))}
+        if bridge_url:
+            run_env["ANTHROPIC_BASE_URL"] = bridge_url
+            run_env["ANTHROPIC_API_KEY"] = "adaption-bridge"
+            todo_code = str(spec.get("todo_code") or spec.get("todo") or "").strip()
+            if todo_code:
+                header = f"X-Arvos-Todo: {todo_code}"
+                existing = run_env.get("ANTHROPIC_CUSTOM_HEADERS", "").strip()
+                run_env["ANTHROPIC_CUSTOM_HEADERS"] = f"{existing}\n{header}" if existing else header
+
         options = ClaudeAgentOptions(
             cwd=spec["cwd"],
-            model=spec.get("model") or self.model,
+            model=model,
             max_turns=spec["max_turns"],
             max_budget_usd=spec["max_usd"],
             effort=spec["effort"],
@@ -230,7 +276,7 @@ class ClaudeApi(Adapter):
             extra_args={"disable-slash-commands": None},
             settings=settings(sandbox, spec.get("git_dir"), policy.get("untrusted", False), self.key_name),
             system_prompt={"type": "preset", "preset": "claude_code", "append": SUMMARY_RULE},
-            env={**ctx.env, **api_env(self.key_name, readonly=readonly, cwd=spec.get("cwd"))},
+            env=run_env,
             resume=ctx.resume,
             stderr=stderr_lines.append,
         )
