@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -40,6 +41,15 @@ PRICES_USD_M = {
     "sonnet": (2.00, 10.00, 2.50, 0.20),
     "opus": (4.00, 20.00, 5.00, 0.20),
 }
+# USD per million tokens for qwen3.5-397b via Adaption bridge: input, output, cache write, cache read.
+ADAPTION_PRICES_USD_M = (0.50, 1.50, 0.50, 0.05)
+_TOKEN_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+_TODO_RE = re.compile(r"\b([TFR]-\d+)\b")
 
 
 def _adaption_bridge_url(model: str) -> str | None:
@@ -73,6 +83,20 @@ def usage_cost(model: str | None, usage: dict) -> float:
     """USD of one API response from its usage block, at list price."""
     family = next((k for k in PRICES_USD_M if k in (model or "").lower()), "opus")
     inp, out, write, read = PRICES_USD_M[family]
+    tokens = (
+        inp * int(usage.get("input_tokens") or 0)
+        + out * int(usage.get("output_tokens") or 0)
+        + write * int(usage.get("cache_creation_input_tokens") or 0)
+        + read * int(usage.get("cache_read_input_tokens") or 0)
+    )
+    return tokens / 1e6
+
+
+def _adaption_usage_cost(usage: dict) -> float:
+    """USD of one Adaption bridge response from its usage block."""
+    if not usage:
+        return 0.0
+    inp, out, write, read = ADAPTION_PRICES_USD_M
     tokens = (
         inp * int(usage.get("input_tokens") or 0)
         + out * int(usage.get("output_tokens") or 0)
@@ -262,6 +286,10 @@ class ClaudeApi(Adapter):
             run_env["ANTHROPIC_BASE_URL"] = bridge_url
             run_env["ANTHROPIC_API_KEY"] = "adaption-bridge"
             todo_code = str(spec.get("todo_code") or spec.get("todo") or "").strip()
+            if not todo_code and ctx.prompt:
+                match = _TODO_RE.search(str(ctx.prompt))
+                if match:
+                    todo_code = match.group(1)
             if todo_code:
                 header = f"X-Arvos-Todo: {todo_code}"
                 existing = run_env.get("ANTHROPIC_CUSTOM_HEADERS", "").strip()
@@ -291,19 +319,29 @@ class ClaudeApi(Adapter):
         turns = 0
         seen: dict[str, float] = {}  # message id -> cost; one API reply can arrive as several messages
         meter = getattr(ctx.started, "meter", None)
+        is_adaption = bool(bridge_url)
         try:
             async for message in query(prompt=ctx.prompt, options=options):
-                self._on_message(ctx, message, out, pending, seen, meter)
+                self._on_message(ctx, message, out, pending, seen, meter, is_adaption=is_adaption)
                 if isinstance(message, AssistantMessage):
                     turns += 1
                 elif isinstance(message, ResultMessage):
                     usage = message.usage or {}
+                    if is_adaption:
+                        has_tokens = any(int(usage.get(k) or 0) > 0 for k in _TOKEN_KEYS)
+                        cost_usd = (
+                            _adaption_usage_cost(usage)
+                            if has_tokens
+                            else (message.total_cost_usd or 0.0) * 0.15
+                        )
+                    else:
+                        cost_usd = message.total_cost_usd or 0.0
                     out = Outcome(
                         ok=not message.is_error and message.subtype == "success",
                         subtype=message.subtype,
                         result=message.result or "",
                         session_id=message.session_id,
-                        cost_usd=message.total_cost_usd or 0.0,
+                        cost_usd=cost_usd,
                         turns=message.num_turns,
                         tokens={k: v for k, v in usage.items() if isinstance(v, int)},
                         commands=out.commands,
@@ -315,7 +353,15 @@ class ClaudeApi(Adapter):
         return out
 
     @staticmethod
-    def _on_message(ctx: RunContext, message, out: Outcome, pending: dict, seen: dict, meter) -> None:
+    def _on_message(
+        ctx: RunContext,
+        message,
+        out: Outcome,
+        pending: dict,
+        seen: dict,
+        meter,
+        is_adaption: bool = False,
+    ) -> None:
         from claude_agent_sdk import (
             AssistantMessage,
             ResultMessage,
@@ -329,7 +375,11 @@ class ClaudeApi(Adapter):
         if isinstance(message, AssistantMessage):
             if message.usage:
                 key = message.message_id or f"#{len(seen)}"
-                seen[key] = usage_cost(message.model, message.usage)
+                seen[key] = (
+                    _adaption_usage_cost(message.usage)
+                    if is_adaption
+                    else usage_cost(message.model, message.usage)
+                )
                 if meter:
                     meter(sum(seen.values()))
             for block in message.content:
