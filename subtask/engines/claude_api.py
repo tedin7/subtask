@@ -238,13 +238,18 @@ class ClaudeApi(Adapter):
                 if ledger.group_used_with_bill("claude-api2", spent) > limit:
                     raise RuntimeError("claude-api2 monthly limit reached")
 
-        return asyncio.run(self._run(ctx, bridge_url=bridge_url))
+        self._bridge_url = bridge_url
+        try:
+            return asyncio.run(self._run(ctx))
+        finally:
+            self._bridge_url = None
 
-    async def _run(self, ctx: RunContext, bridge_url: str | None = None) -> Outcome:
+    async def _run(self, ctx: RunContext) -> Outcome:
         from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, query
 
         spec = ctx.spec
         model = spec.get("model") or self.model
+        bridge_url = getattr(self, "_bridge_url", None)
         if bridge_url is None:
             bridge_url = _adaption_bridge_url(model)
 
