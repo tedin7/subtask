@@ -41,15 +41,7 @@ PRICES_USD_M = {
     "sonnet": (2.00, 10.00, 2.50, 0.20),
     "opus": (4.00, 20.00, 5.00, 0.20),
 }
-# USD per million tokens for qwen3.5-397b via Adaption bridge: input, output, cache write, cache read.
 ADAPTION_PRICES_USD_M = (0.50, 1.50, 0.50, 0.05)
-_TOKEN_KEYS = (
-    "input_tokens",
-    "output_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-)
-_TODO_RE = re.compile(r"\b([TFR]-\d+)\b")
 
 
 def _adaption_bridge_url(model: str) -> str | None:
@@ -79,10 +71,9 @@ def _adaption_bridge_url(model: str) -> str | None:
     return None
 
 
-def usage_cost(model: str | None, usage: dict) -> float:
-    """USD of one API response from its usage block, at list price."""
-    family = next((k for k in PRICES_USD_M if k in (model or "").lower()), "opus")
-    inp, out, write, read = PRICES_USD_M[family]
+def _adaption_usage_cost(usage: dict) -> float:
+    """USD of one Adaption bridge response from its usage block (qwen3.5-397b rates)."""
+    inp, out, write, read = ADAPTION_PRICES_USD_M
     tokens = (
         inp * int(usage.get("input_tokens") or 0)
         + out * int(usage.get("output_tokens") or 0)
@@ -92,11 +83,10 @@ def usage_cost(model: str | None, usage: dict) -> float:
     return tokens / 1e6
 
 
-def _adaption_usage_cost(usage: dict) -> float:
-    """USD of one Adaption bridge response from its usage block."""
-    if not usage:
-        return 0.0
-    inp, out, write, read = ADAPTION_PRICES_USD_M
+def usage_cost(model: str | None, usage: dict) -> float:
+    """USD of one API response from its usage block, at list price."""
+    family = next((k for k in PRICES_USD_M if k in (model or "").lower()), "opus")
+    inp, out, write, read = PRICES_USD_M[family]
     tokens = (
         inp * int(usage.get("input_tokens") or 0)
         + out * int(usage.get("output_tokens") or 0)
@@ -287,7 +277,7 @@ class ClaudeApi(Adapter):
             run_env["ANTHROPIC_API_KEY"] = "adaption-bridge"
             todo_code = str(spec.get("todo_code") or spec.get("todo") or "").strip()
             if not todo_code and ctx.prompt:
-                match = _TODO_RE.search(str(ctx.prompt))
+                match = re.search(r"\b([TFR]-\d+)\b", ctx.prompt)
                 if match:
                     todo_code = match.group(1)
             if todo_code:
@@ -328,12 +318,16 @@ class ClaudeApi(Adapter):
                 elif isinstance(message, ResultMessage):
                     usage = message.usage or {}
                     if is_adaption:
-                        has_tokens = any(int(usage.get(k) or 0) > 0 for k in _TOKEN_KEYS)
-                        cost_usd = (
-                            _adaption_usage_cost(usage)
-                            if has_tokens
-                            else (message.total_cost_usd or 0.0) * 0.15
+                        has_tokens = any(
+                            int(usage.get(k) or 0) > 0
+                            for k in (
+                                "input_tokens",
+                                "output_tokens",
+                                "cache_creation_input_tokens",
+                                "cache_read_input_tokens",
+                            )
                         )
+                        cost_usd = _adaption_usage_cost(usage) if has_tokens else (message.total_cost_usd or 0.0) * 0.15
                     else:
                         cost_usd = message.total_cost_usd or 0.0
                     out = Outcome(
@@ -360,6 +354,7 @@ class ClaudeApi(Adapter):
         pending: dict,
         seen: dict,
         meter,
+        *,
         is_adaption: bool = False,
     ) -> None:
         from claude_agent_sdk import (
@@ -375,11 +370,7 @@ class ClaudeApi(Adapter):
         if isinstance(message, AssistantMessage):
             if message.usage:
                 key = message.message_id or f"#{len(seen)}"
-                seen[key] = (
-                    _adaption_usage_cost(message.usage)
-                    if is_adaption
-                    else usage_cost(message.model, message.usage)
-                )
+                seen[key] = _adaption_usage_cost(message.usage) if is_adaption else usage_cost(message.model, message.usage)
                 if meter:
                     meter(sum(seen.values()))
             for block in message.content:
