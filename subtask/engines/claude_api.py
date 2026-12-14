@@ -268,8 +268,9 @@ class ClaudeApi(Adapter):
                 run_env["ANTHROPIC_CUSTOM_HEADERS"] = f"{existing}\n{header}" if existing else header
 
         options = ClaudeAgentOptions(
+            cli_path="/root/.local/bin/claude" if (bridge_url and os.path.exists("/root/.local/bin/claude")) else None,
             cwd=spec["cwd"],
-            model=model,
+            model="claude-sonnet-4-6" if (bridge_url and model == "sonnet") else model,
             max_turns=spec["max_turns"],
             max_budget_usd=spec["max_usd"],
             effort=spec["effort"],
