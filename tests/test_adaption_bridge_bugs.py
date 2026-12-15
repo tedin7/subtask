@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 import time
 import types
 from pathlib import Path
@@ -140,7 +141,18 @@ def test_run_scales_max_budget_usd_only_when_adaption_bridge_active(
         "effort": "medium",
         "readonly": True,
     }
-    ctx = RunContext(job_id="j-1", spec=spec, prompt="hello", env={}, emit=lambda *a, **kw: None)
+    ctx = RunContext(
+        job_id="j-1",
+        spec=spec,
+        prompt="hello",
+        resume=None,
+        attempt=1,
+        folder=tmp_path,
+        emit=lambda *a, **kw: None,
+        started=threading.Event(),
+        wrap=lambda argv, env: (argv, env),
+        env={},
+    )
 
     # 1. Bridge active -> max_budget_usd is scaled by ADAPTION_CLI_BUDGET_SCALE (default 8.0), spec untouched.
     with patch("subtask.engines.claude_api._adaption_bridge_url", return_value="http://127.0.0.1:18230"):
