@@ -42,6 +42,7 @@ PRICES_USD_M = {
     "opus": (4.00, 20.00, 5.00, 0.20),
 }
 ADAPTION_PRICES_USD_M = (0.50, 1.50, 0.50, 0.05)
+ADAPTION_CLI_BUDGET_SCALE = float(os.environ.get("SUBTASK_ADAPTION_CLI_BUDGET_SCALE", "8.0"))
 
 
 def _adaption_bridge_url(model: str) -> str | None:
@@ -191,6 +192,9 @@ class ClaudeApi(Adapter):
     def __init__(self, name: str, model: str, key_name: str = "ANTHROPIC_API_KEY") -> None:
         self.name, self.model, self.key_name = name, model, key_name
 
+    def uses_adaption_bridge(self, model: str | None = None) -> bool:
+        return bool(_adaption_bridge_url(model or self.model))
+
     def auth_state(self) -> str:
         return "present" if config.load_secrets().get(self.key_name) else "missing"
 
@@ -209,13 +213,15 @@ class ClaudeApi(Adapter):
         from .. import capacity, ledger
 
         cap = config.MONTHLY_CAP_USD
-        proven = capacity.provider_ok_recently(self.key_name)
-        if self.auth_state() == "missing":  # F-15979: no key, no room: never listed as available
-            return Capacity(0.0, "pct_free", "key check", time.time(), "high",
-                            f"{self.key_name} missing: engine unavailable")  # fmt: skip
-        if not proven and capacity.key_rejected_by_report(self.key_name):
-            return Capacity(0.0, "pct_free", "live cost report", time.time(), "high",
-                            "provider rejected the key (HTTP 401): engine unavailable")  # fmt: skip
+        bridged = self.uses_adaption_bridge()
+        proven = bridged or capacity.provider_ok_recently(self.key_name)
+        if not bridged:
+            if self.auth_state() == "missing":  # F-15979: no key, no room: never listed as available
+                return Capacity(0.0, "pct_free", "key check", time.time(), "high",
+                                f"{self.key_name} missing: engine unavailable")  # fmt: skip
+            if not proven and capacity.key_rejected_by_report(self.key_name):
+                return Capacity(0.0, "pct_free", "live cost report", time.time(), "high",
+                                "provider rejected the key (HTTP 401): engine unavailable")  # fmt: skip
         left = cap - ledger.committed()
         return Capacity(
             max(0.0, 100 * left / cap) if cap > 0 else 0.0,
@@ -290,7 +296,7 @@ class ClaudeApi(Adapter):
             cwd=spec["cwd"],
             model="claude-sonnet-4-6" if (bridge_url and model == "sonnet") else model,
             max_turns=spec["max_turns"],
-            max_budget_usd=spec["max_usd"],
+            max_budget_usd=round(float(spec["max_usd"]) * ADAPTION_CLI_BUDGET_SCALE, 2) if bridge_url else spec["max_usd"],
             effort=spec["effort"],
             permission_mode="dontAsk" if readonly else "bypassPermissions",
             tools=READONLY_TOOLS if readonly else WORK_TOOLS,

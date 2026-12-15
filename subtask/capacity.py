@@ -71,6 +71,8 @@ _PROVIDER_BLOCKS = (
     ),
 )
 
+_ANTHROPIC_HINT_MESSAGES = frozenset(reason for _, reason in _PROVIDER_BLOCKS)
+
 
 def provider_block(text: str) -> str | None:
     """Reason when an API run failed because the provider refused the account, else None."""
@@ -80,11 +82,21 @@ def provider_block(text: str) -> str | None:
     return None
 
 
+def _uses_bridge(adapter) -> bool:
+    fn = getattr(adapter, "uses_adaption_bridge", None)
+    return bool(fn()) if callable(fn) else False
+
+
 def _same_key(adapter) -> list[str]:
     key = getattr(adapter, "key_name", None)
     if not key:
         return [adapter.name]
-    return [n for n, a in registry.all_engines().items() if getattr(a, "key_name", None) == key]
+    bridged = _uses_bridge(adapter)
+    return [
+        n
+        for n, a in registry.all_engines().items()
+        if getattr(a, "key_name", None) == key and _uses_bridge(a) == bridged
+    ]
 
 
 def note_provider_failure(adapter, text: str) -> bool:
@@ -166,7 +178,7 @@ def snapshot(refresh: bool = False) -> dict[str, dict]:
             reading = {"value": None, "unit": "pct_free", "source": "error", "ts": time.time(),
                        "confidence": "none", "note": f"{type(exc).__name__}: {exc}"[:120]}  # fmt: skip
         hint = _hint(name, hints)
-        if hint:
+        if hint and not (_uses_bridge(adapter) and hint.get("message") in _ANTHROPIC_HINT_MESSAGES):
             reading = {**reading, "value": 0.0, "confidence": "high", "source": "last run: quota exhausted",
                        "note": hint["message"], "ts": hint["seen"], "resets_at": hint.get("until")}  # fmt: skip
         return name, reading
