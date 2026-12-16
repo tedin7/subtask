@@ -237,6 +237,7 @@ def test_unbridged_sonnet_api2_rejected_and_legacy_rows_count_toward_claude_api2
     assert live_limits.group_of("sonnet-api") == "claude-api"
 
     # Historical row without 'group' still counts toward claude-api2.
+    (tmp_path / "ledger").mkdir(parents=True, exist_ok=True)
     month = ledger.month_of()
     ledger._append(
         month,

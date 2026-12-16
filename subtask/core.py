@@ -76,7 +76,7 @@ def _prepare_push_hook(git_dir: str, workdir: str) -> None:
     except OSError as exc:  # an incomplete install must not stop the job
         import logging
 
-        logging.getLogger(__file__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
+        logging.getLogger(__name__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
 
 
 def _fresh_base(repo: str, base: str, note=None) -> str:
