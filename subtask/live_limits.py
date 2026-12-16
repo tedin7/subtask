@@ -63,7 +63,7 @@ def _ledger_spent(group: str) -> float:
 
     total = 0.0
     for row in ledger.spend_rows():
-        if row.get("op") == "settle" and group_of(str(row.get("engine") or "")) == group:
+        if row.get("op") == "settle" and (row.get("group") or group_of(str(row.get("engine") or ""))) == group:
             total += _num(row.get("usd")) or 0.0
     return total
 

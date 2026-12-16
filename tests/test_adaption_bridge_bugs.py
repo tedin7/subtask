@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from subtask import capacity, config
+from subtask import capacity, config, core, ledger, live_limits
 from subtask.engines import registry
 from subtask.engines.base import RunContext
 from subtask.engines.claude_api import ADAPTION_CLI_BUDGET_SCALE, ClaudeApi
@@ -164,3 +164,109 @@ def test_run_scales_max_budget_usd_only_when_adaption_bridge_active(
     with patch("subtask.engines.claude_api._adaption_bridge_url", return_value=None):
         asyncio.run(adapter._run(ctx))
     assert captured_options[-1].max_budget_usd == 1.25
+
+
+def test_bridged_sonnet_api2_isolated_from_claude_api2_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
+    monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 20.0})
+    monkeypatch.setattr(config, "load_secrets", lambda: {})
+    monkeypatch.setattr(live_limits, "cached_spent", lambda _g: None)
+
+    sonnet2 = ClaudeApi("sonnet-api2", "claude-sonnet-4-6")
+    engines = {"sonnet-api2": sonnet2}
+    monkeypatch.setattr(registry, "all_engines", lambda: engines)
+    monkeypatch.setattr(registry, "get", lambda name: engines.get(name))
+    monkeypatch.setattr(registry, "names", lambda: list(engines.keys()))
+    monkeypatch.setattr(
+        "subtask.engines.claude_api._adaption_bridge_url",
+        lambda model: "http://127.0.0.1:18230" if "sonnet" in (model or "").lower() else None,
+    )
+    monkeypatch.setattr(core, "_spawn", lambda job_id, *extra: {"pid": 999999})
+
+    # Fill claude-api2 cap completely (20.0 USD).
+    assert ledger.reserve("r-full", "j-full", 20.0, engine="sonnet-api2", group="claude-api2") is not None
+    assert ledger.close("r-full", 20.0, "settle") == 20.0
+    assert live_limits._ledger_spent("claude-api2") == 20.0
+
+    # With bridge active, sonnet-api2 start/reserve/settle succeeds under group 'adaption'.
+    started = core.start("bridged task", engine="sonnet-api2", cwd=str(tmp_path), max_usd=5.0)
+    assert " started " in started
+    job_id = started.split()[0]
+    rid = f"{job_id}#1"
+    assert ledger.close(rid, 3.0, "settle") == 3.0
+
+    rows = ledger.spend_rows()
+    by_rid = {r.get("rid"): r for r in rows if r.get("rid") == rid}
+    assert by_rid[rid]["group"] == "adaption"
+    assert live_limits._ledger_spent("adaption") == 3.0
+    assert live_limits._ledger_spent("claude-api2") == 20.0
+    assert ledger._group_committed(ledger.month_of(), "adaption") == 3.0
+    assert ledger._group_committed(ledger.month_of(), "claude-api2") == 20.0
+
+    # Still honors MONTHLY_CAP_USD when total committed would exceed cap.
+    monkeypatch.setattr(config, "MONTHLY_CAP_USD", 22.0)
+    assert ledger.reserve("r-over-cap", "j-over-cap", 1.0, engine="sonnet-api2", group="adaption") is None
+    monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
+
+    # Still honors an explicit 'adaption' limit when set.
+    monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 20.0, "adaption": 4.0})
+    assert ledger.reserve("r-over-adaption", "j-over-adaption", 2.0, engine="sonnet-api2", group="adaption") is None
+    assert ledger.reserve("r-within-adaption", "j-within-adaption", 1.0, engine="sonnet-api2", group="adaption") is not None
+
+
+def test_unbridged_sonnet_api2_rejected_and_legacy_rows_count_toward_claude_api2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
+    monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 10.0})
+    monkeypatch.setattr(config, "load_secrets", lambda: {})
+    monkeypatch.setattr(live_limits, "cached_spent", lambda _g: None)
+
+    sonnet2 = ClaudeApi("sonnet-api2", "claude-sonnet-4-6")
+    engines = {"sonnet-api2": sonnet2}
+    monkeypatch.setattr(registry, "all_engines", lambda: engines)
+    monkeypatch.setattr(registry, "get", lambda name: engines.get(name))
+    monkeypatch.setattr(registry, "names", lambda: list(engines.keys()))
+    monkeypatch.setattr("subtask.engines.claude_api._adaption_bridge_url", lambda _model: None)
+
+    assert live_limits.group_of("sonnet-api2") == "claude-api2"
+    assert live_limits.group_of("sonnet-api") == "claude-api"
+
+    # Historical row without 'group' still counts toward claude-api2.
+    month = ledger.month_of()
+    ledger._append(
+        month,
+        {
+            "v": ledger.VERSION,
+            "ts": ledger.now(),
+            "op": "reserve",
+            "rid": "r-hist#1",
+            "job": "j-hist",
+            "usd": 10.0,
+            "month": month,
+            "engine": "sonnet-api2",
+        },
+    )
+    ledger._append(
+        month,
+        {
+            "v": ledger.VERSION,
+            "ts": ledger.now(),
+            "op": "settle",
+            "rid": "r-hist#1",
+            "job": "j-hist",
+            "usd": 10.0,
+            "month": month,
+            "engine": "sonnet-api2",
+        },
+    )
+    assert live_limits._ledger_spent("claude-api2") == 10.0
+    assert ledger._group_committed(month, "claude-api2") == 10.0
+
+    # With bridge inactive, starting sonnet-api2 is rejected when claude-api2 cap is full.
+    out = core.start("unbridged task", engine="sonnet-api2", cwd=str(tmp_path), max_usd=2.0)
+    assert "monthly cap reached" in out

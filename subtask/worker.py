@@ -223,7 +223,15 @@ def main() -> int:
             # Started by an older server that left the booking to the worker (v0 jobs):
             # reserve here, so the spend still counts against the monthly cap.
             rid = f"{job_id}#w{attempt}-{os.getpid()}"
-            if ledger.reserve(rid, job_id, float(spec["max_usd"]), engine=spec.get("engine")) is None:
+            fn = getattr(adapter, "uses_adaption_bridge", None)
+            bridge_group = "adaption" if callable(fn) and fn(spec.get("model")) else None
+            reserve_kw = {"group": bridge_group} if bridge_group is not None else {}
+            if (
+                ledger.reserve(
+                    rid, job_id, float(spec["max_usd"]), engine=spec.get("engine"), **reserve_kw
+                )
+                is None
+            ):
                 rid = None
                 raise RuntimeError(f"monthly cap {config.MONTHLY_CAP_USD} $ reached")
         if not Path(spec["cwd"]).is_dir():

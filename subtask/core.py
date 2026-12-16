@@ -46,6 +46,13 @@ PORT_BASE = 18100
 KINDS = ("read", "code", "review", "hard")
 
 
+def _budget_group(adapter, model: str | None = None) -> str | None:
+    fn = getattr(adapter, "uses_adaption_bridge", None)
+    if callable(fn) and fn(model):
+        return "adaption"
+    return None
+
+
 def _git(repo: str, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", repo, *args], capture_output=True, text=True, check=True
@@ -69,7 +76,7 @@ def _prepare_push_hook(git_dir: str, workdir: str) -> None:
     except OSError as exc:  # an incomplete install must not stop the job
         import logging
 
-        logging.getLogger(__name__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
+        logging.getLogger(__file__).warning("pre-push hook not prepared in %s: %s", workdir, exc)
 
 
 def _fresh_base(repo: str, base: str, note=None) -> str:
@@ -417,11 +424,12 @@ def start(
     if files:
         task += "\n\nRead these first: " + ", ".join(str(f) for f in files)
 
+    budget_group = _budget_group(adapter, model)
     observed_spend = None
     if adapter.capabilities.paid:
         from . import live_limits
 
-        if live_limits.group_of(engine) == "claude-api2":
+        if budget_group is None and live_limits.group_of(engine) == "claude-api2":
             if config.ENGINE_LIMITS_USD.get("claude-api2") is None:
                 return "claude-api2 monthly limit is not configured"
             if config.load_secrets().get("ANTHROPIC_ADMIN_KEY_2"):
@@ -438,6 +446,8 @@ def start(
             return refused
         try:
             extra = {"observed_spend": observed_spend} if observed_spend is not None else {}
+            if budget_group is not None:
+                extra["group"] = budget_group
             booked = ledger.reserve(rid, job_id, budget, engine=engine, **extra) if rid else True
         except BaseException:
             _drop_slot_locked(job_id)
@@ -1164,17 +1174,22 @@ def reply(job_id: str, message: str) -> str:
         n = int(st.get("attempt") or 1) + 1
         # a fresh rid per try: a failed reply never blocks the next one
         rid = f"{job_id}#{n}-{secrets.token_hex(3)}" if adapter and adapter.capabilities.paid else None
+        reply_budget_group = _budget_group(adapter, sp.get("model"))
         with admission.locked():
             refused = admission.admit_locked(job_id, attempt=n)
             if refused:
                 return refused
             try:
+                reserve_kwargs = {}
+                if reply_budget_group is not None:
+                    reserve_kwargs["group"] = reply_budget_group
                 booked = (
                     ledger.reserve(
                         rid,
                         job_id,
                         float(sp.get("max_usd") or config.DEFAULT_MAX_USD),
                         engine=sp.get("engine"),
+                        **reserve_kwargs,
                     )
                     if rid
                     else True

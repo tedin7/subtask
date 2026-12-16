@@ -174,16 +174,23 @@ def _group_parts(month: str, group: str) -> tuple[float, float, float]:
     total, today_total, closed = 0.0, 0.0, set()
     today = now()[:10]
     open_: dict[str, float] = {}
+    rid_group: dict[str, str] = {}
     for row in _rows(month):
         op, rid = row.get("op"), row.get("rid")
-        mine = group_of(str(row.get("engine") or "")) == group
+        row_group = row.get("group")
+        if not row_group and isinstance(rid, str) and rid in rid_group:
+            row_group = rid_group[rid]
+        if not row_group:
+            row_group = group_of(str(row.get("engine") or ""))
         if op == "reserve" and rid not in closed:
-            if mine:
+            if isinstance(rid, str) and row_group:
+                rid_group[rid] = row_group
+            if row_group == group:
                 open_[rid] = _usd(row.get("usd")) or 0.0
         elif op in ("settle", "release") and rid not in closed:
             closed.add(rid)
             was_mine = open_.pop(rid, None) is not None
-            if mine or was_mine:
+            if row_group == group or was_mine:
                 amount = _usd(row.get("usd")) or 0.0
                 total += amount
                 try:
@@ -272,6 +279,7 @@ def reserve(
     cap: float | None = None,
     engine: str | None = None,
     observed_spend: float | None = None,
+    group: str | None = None,
 ) -> float | None:
     """Book `usd`; None when it would overshoot the cap or is not a sane amount.
 
@@ -290,17 +298,18 @@ def reserve(
         month = month_of()
         if _find(rid) is not None:
             return None
-        if engine and observed_spend is not None:
-            _record_bill(month, _group(engine), observed_spend)
+        grp = group if group is not None else (_group(engine) if engine else None)
+        if grp and observed_spend is not None:
+            _record_bill(month, grp, observed_spend)
         total = _committed(month)
         if total + usd > cap:
             return None
-        limit = config.ENGINE_LIMITS_USD.get(_group(engine)) if engine else None
+        limit = config.ENGINE_LIMITS_USD.get(grp) if grp else None
         used = (
-            _group_used_with_bill(month, _group(engine), observed_spend)
-            if engine and observed_spend is not None
-            else _group_used(month, _group(engine))
-            if engine
+            _group_used_with_bill(month, grp, observed_spend)
+            if grp and observed_spend is not None
+            else _group_used(month, grp)
+            if grp
             else 0.0
         )
         if limit is not None and used + usd > limit:
@@ -316,6 +325,8 @@ def reserve(
         }
         if engine:
             row["engine"] = engine
+        if group is not None:
+            row["group"] = group
         _append(month, row)
         return total + usd
 
@@ -358,6 +369,8 @@ def close(rid: str, usd: float, op: str = "settle") -> float | None:
                    "usd": round(booked, 6), "month": month}  # fmt: skip
         if row.get("engine"):
             closing["engine"] = row["engine"]
+        if row.get("group"):
+            closing["group"] = row["group"]
         if op == "settle" and reported is None:
             closing["note"] = "unknown cost: charged the reservation"
         elif op == "settle" and reported > reserved:
