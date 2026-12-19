@@ -334,9 +334,12 @@ def test_gc_dry_run_then_apply_keeps_dirty_worktrees(home, tmp_path):
     assert "jobs" in gc.du()
 
 
-def test_doctor_reports_without_spending(home):
+def test_doctor_reports_without_spending(home, monkeypatch):
     from subtask import doctor
+    from subtask.engines import base
 
+    # Avoid invoking real host CLI binaries (--version/--help) during offline unit tests.
+    monkeypatch.setattr(base, "_run", lambda argv, timeout=10: "")
     data = json.loads(doctor.report(as_json=True))
     names = {c["check"] for c in data["checks"]}
     assert {"git", "bwrap", "state dir", "mcp protocol"} <= names

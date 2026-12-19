@@ -48,8 +48,13 @@ def home(tmp_path, monkeypatch):
 
     for name in MODULES:
         importlib.reload(importlib.import_module(f"subtask.{name}"))
-    from subtask.engines import registry
+    from subtask.engines import agy, registry
 
+    # Isolate the live `agy usage` CLI subprocess from offline tests using `home`.
+    def _no_live_agy_usage(**_kwargs):
+        raise OSError("live agy usage probe isolated in tests")
+
+    monkeypatch.setattr(agy, "probe_usage", _no_live_agy_usage)
     registry.reset()
     return tmp_path
 
