@@ -46,13 +46,22 @@ ADAPTION_CLI_BUDGET_SCALE = float(os.environ.get("SUBTASK_ADAPTION_CLI_BUDGET_SC
 
 
 def _adaption_bridge_url(model: str) -> str | None:
-    """Return local Adaption bridge base URL for Sonnet runs when enabled and healthy."""
-    toggle = os.environ.get("ARVOS_ADAPTION_SONNET", "on").strip().lower()
+    """Return local Adaption bridge base URL for Sonnet and Haiku runs when enabled and healthy."""
+    model_low = (model or "").lower()
+    is_sonnet = "sonnet" in model_low
+    is_haiku = "haiku" in model_low
+    if not is_sonnet and not is_haiku:
+        return None
+    if is_sonnet:
+        raw_toggle = os.environ.get("ARVOS_ADAPTION_SONNET")
+    else:
+        raw_toggle = os.environ.get("ARVOS_ADAPTION_HAIKU")
+        if raw_toggle is None:
+            raw_toggle = os.environ.get("ARVOS_ADAPTION_SONNET")
+    toggle = (raw_toggle if raw_toggle is not None else "on").strip().lower()
     if toggle in ("off", "0", "false", "no"):
         return None
-    if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("ARVOS_ADAPTION_SONNET", "").strip().lower() != "on":
-        return None
-    if "sonnet" not in (model or "").lower():
+    if "PYTEST_CURRENT_TEST" in os.environ and (raw_toggle or "").strip().lower() != "on":
         return None
 
     base = os.environ.get("ARVOS_ADAPTION_BRIDGE_URL", "http://127.0.0.1:18230").rstrip("/")
@@ -65,11 +74,15 @@ def _adaption_bridge_url(model: str) -> str | None:
             status = getattr(resp, "status", None)
             if status is None and hasattr(resp, "getcode"):
                 status = resp.getcode()
-            if status == 200:
-                return base
+            if status != 200:
+                return None
+            if is_haiku:
+                payload = json.loads(resp.read().decode("utf-8"))
+                if not isinstance(payload, dict) or not payload.get("haiku_model"):
+                    return None
+            return base
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         return None
-    return None
 
 
 def _adaption_usage_cost(usage: dict) -> float:
@@ -291,10 +304,17 @@ class ClaudeApi(Adapter):
                 existing = run_env.get("ANTHROPIC_CUSTOM_HEADERS", "").strip()
                 run_env["ANTHROPIC_CUSTOM_HEADERS"] = f"{existing}\n{header}" if existing else header
 
+        if bridge_url and model == "sonnet":
+            cli_model = "claude-sonnet-4-6"
+        elif bridge_url and model == "haiku":
+            cli_model = "claude-haiku-4-5-20251001"
+        else:
+            cli_model = model
+
         options = ClaudeAgentOptions(
             cli_path="/root/.local/bin/claude" if (bridge_url and os.path.exists("/root/.local/bin/claude")) else None,
             cwd=spec["cwd"],
-            model="claude-sonnet-4-6" if (bridge_url and model == "sonnet") else model,
+            model=cli_model,
             max_turns=spec["max_turns"],
             max_budget_usd=round(float(spec["max_usd"]) * ADAPTION_CLI_BUDGET_SCALE, 2) if bridge_url else spec["max_usd"],
             effort=spec["effort"],

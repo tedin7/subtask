@@ -271,3 +271,134 @@ def test_unbridged_sonnet_api2_rejected_and_legacy_rows_count_toward_claude_api2
     # With bridge inactive, starting sonnet-api2 is rejected when claude-api2 cap is full.
     out = core.start("unbridged task", engine="sonnet-api2", cwd=str(tmp_path), max_usd=2.0)
     assert "monthly cap reached" in out
+
+
+def test_adaption_bridge_url_routes_haiku_only_when_bridge_exposes_haiku_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from subtask.engines import claude_api
+
+    class FakeResp:
+        def __init__(self, status: int, body: bytes) -> None:
+            self.status = status
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+    monkeypatch.setenv("ARVOS_ADAPTION_BRIDGE_URL", "http://127.0.0.1:18230")
+    monkeypatch.setenv("ARVOS_ADAPTION_SONNET", "on")
+    monkeypatch.delenv("ARVOS_ADAPTION_HAIKU", raising=False)
+
+    # 1. Bridge exposing haiku_model routes both sonnet and haiku, never opus.
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda _url, timeout=1.0: FakeResp(200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'),
+    )
+    assert claude_api._adaption_bridge_url("haiku") == "http://127.0.0.1:18230"
+    assert claude_api._adaption_bridge_url("claude-haiku-4-5-20251001") == "http://127.0.0.1:18230"
+    assert claude_api._adaption_bridge_url("sonnet") == "http://127.0.0.1:18230"
+    assert claude_api._adaption_bridge_url("opus") is None
+
+    # 2. Bridge without haiku_model fails open for haiku while keeping sonnet bridged.
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda _url, timeout=1.0: FakeResp(200, b'{"status":"ok","model":"glm-5.2"}'),
+    )
+    assert claude_api._adaption_bridge_url("haiku") is None
+    assert claude_api._adaption_bridge_url("sonnet") == "http://127.0.0.1:18230"
+
+    # 3. ARVOS_ADAPTION_HAIKU=off disables only haiku bridging.
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda _url, timeout=1.0: FakeResp(200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'),
+    )
+    monkeypatch.setenv("ARVOS_ADAPTION_HAIKU", "off")
+    assert claude_api._adaption_bridge_url("haiku") is None
+    assert claude_api._adaption_bridge_url("sonnet") == "http://127.0.0.1:18230"
+
+    # 4. ARVOS_ADAPTION_SONNET=off disables both when HAIKU is unset.
+    monkeypatch.delenv("ARVOS_ADAPTION_HAIKU", raising=False)
+    monkeypatch.setenv("ARVOS_ADAPTION_SONNET", "off")
+    assert claude_api._adaption_bridge_url("haiku") is None
+    assert claude_api._adaption_bridge_url("sonnet") is None
+
+    # 5. Explicit ARVOS_ADAPTION_HAIKU=on overrides global off for haiku only.
+    monkeypatch.setenv("ARVOS_ADAPTION_HAIKU", "on")
+    assert claude_api._adaption_bridge_url("haiku") == "http://127.0.0.1:18230"
+    assert claude_api._adaption_bridge_url("sonnet") is None
+
+
+def test_run_maps_haiku_alias_to_claude_haiku_model_when_bridged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "load_secrets", lambda: {"ANTHROPIC_API_KEY": "sk-ant-test"})
+
+    captured_options: list[object] = []
+
+    class FakeClaudeAgentOptions:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class FakeResultMessage:
+        def __init__(self):
+            self.is_error = False
+            self.subtype = "success"
+            self.result = "ok"
+            self.session_id = "sess-h1"
+            self.total_cost_usd = 0.05
+            self.num_turns = 1
+            self.usage = {"input_tokens": 100, "output_tokens": 20}
+
+    async def fake_query(prompt, options):
+        captured_options.append(options)
+        yield FakeResultMessage()
+
+    fake_sdk = types.ModuleType("claude_agent_sdk")
+    fake_sdk.AssistantMessage = type("AssistantMessage", (), {})
+    fake_sdk.UserMessage = type("UserMessage", (), {})
+    fake_sdk.ToolUseBlock = type("ToolUseBlock", (), {})
+    fake_sdk.ToolResultBlock = type("ToolResultBlock", (), {})
+    fake_sdk.ClaudeAgentOptions = FakeClaudeAgentOptions
+    fake_sdk.ResultMessage = FakeResultMessage
+    fake_sdk.query = fake_query
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake_sdk)
+
+    adapter = ClaudeApi("haiku-api", "haiku")
+    spec = {
+        "cwd": str(tmp_path),
+        "model": "haiku",
+        "max_turns": 5,
+        "max_usd": 1.0,
+        "effort": "medium",
+        "readonly": True,
+    }
+    ctx = RunContext(
+        job_id="j-h1",
+        spec=spec,
+        prompt="hello",
+        resume=None,
+        attempt=1,
+        folder=tmp_path,
+        emit=lambda *a, **kw: None,
+        started=threading.Event(),
+        wrap=lambda argv, env: (argv, env),
+        env={},
+    )
+
+    with patch("subtask.engines.claude_api._adaption_bridge_url", return_value="http://127.0.0.1:18230"):
+        asyncio.run(adapter._run(ctx))
+    assert captured_options[-1].model == "claude-haiku-4-5-20251001"
+    assert captured_options[-1].env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18230"
+
+    with patch("subtask.engines.claude_api._adaption_bridge_url", return_value=None):
+        asyncio.run(adapter._run(ctx))
+    assert captured_options[-1].model == "haiku"
+    assert "ANTHROPIC_BASE_URL" not in captured_options[-1].env
