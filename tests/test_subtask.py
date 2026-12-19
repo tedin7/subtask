@@ -32,6 +32,13 @@ def st(tmp_path, monkeypatch):
 
     for mod in (subtask.config, subtask.jobs, subtask.capacity, subtask.core):
         importlib.reload(mod)
+    from subtask.engines import agy
+
+    # Isolate the live `agy usage` CLI subprocess from offline tests using `st`.
+    def _no_live_agy_usage(**_kwargs):
+        raise OSError("live agy usage probe isolated in tests")
+
+    monkeypatch.setattr(agy, "probe_usage", _no_live_agy_usage)
     return subtask
 
 
