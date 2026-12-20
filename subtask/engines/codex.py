@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -116,6 +117,24 @@ class Codex(CliAdapter):
         return outcome
 
     def capacity(self) -> Capacity:
+        if shutil.which(self.binary) is None:
+            return Capacity(
+                0.0,
+                "pct_free",
+                "cli check",
+                time.time(),
+                "high",
+                "codex CLI not installed: engine unavailable",
+            )
+        if self.auth_state() == "missing":
+            return Capacity(
+                0.0,
+                "pct_free",
+                "auth check",
+                time.time(),
+                "high",
+                "codex auth.json missing: engine unavailable",
+            )
         return codex_capacity()
 
 

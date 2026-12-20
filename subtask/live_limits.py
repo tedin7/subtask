@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -28,6 +29,7 @@ TIMEOUT = 15
 CACHE_FILE = Path(config.ENV_FILE.parent / "live-limits.json")
 CODEX_AUTH = Path.home() / ".codex" / "auth.json"
 OPENCODE_AUTH = Path.home() / ".local" / "share" / "opencode" / "auth.json"
+OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 KIMI_CREDENTIALS = Path.home() / ".kimi-code" / "credentials"
 
 
@@ -200,8 +202,22 @@ def read_dsh() -> dict:
     raise ValueError("no USD balance in the reply")
 
 
+def _iso_utc(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def read_codex() -> dict:
     """ChatGPT subscription: weekly window used percent. A flat plan has no dollar limit."""
+    if not CODEX_AUTH.is_file():
+        raise RuntimeError("codex auth.json missing")
     token = json.loads(CODEX_AUTH.read_text())["tokens"]["access_token"]
     data = _get("https://chatgpt.com/backend-api/wham/usage", {"Authorization": f"Bearer {token}"})
     window = (data.get("rate_limit") or {}).get("primary_window") or {}
@@ -227,33 +243,153 @@ def _kimi_token() -> str:
     return ""
 
 
+def _kimi_usage(data: dict) -> tuple[float | None, str | None]:
+    """(used_percent, reset_iso) from Kimi /usages reply; prefers normalized `usages` windows."""
+    windows: list[tuple[float, str | None]] = []
+    usages = data.get("usages")
+    if isinstance(usages, dict):
+        for name in ("limit_5h", "limit_7d", "month_total", "month_code", "monthTotal", "monthCode"):
+            block = usages.get(name)
+            if not isinstance(block, dict):
+                continue
+            ratio = block.get("used_ratio")
+            if (
+                isinstance(ratio, bool)
+                or not isinstance(ratio, (int, float))
+                or not math.isfinite(ratio)
+                or not 0 <= ratio <= 1
+            ):
+                continue
+            windows.append((round(100.0 * ratio, 1), _iso_utc(block.get("reset_time"))))
+    if not windows:
+        candidates = [data.get("usage")]
+        candidates += [(w or {}).get("detail") for w in data.get("limits") or [] if isinstance(w, dict)]
+        for block in candidates:
+            if not isinstance(block, dict):
+                continue
+            limit = _num(block.get("limit"))
+            used = _num(block.get("used"))
+            if used is None and limit is not None:
+                remaining = _num(block.get("remaining"))
+                if remaining is not None:
+                    used = max(0.0, limit - remaining)
+            if limit and used is not None:
+                windows.append((round(100.0 * used / limit, 1), _iso_utc(block.get("resetTime"))))
+    if not windows:
+        return None, None
+    exhausted = [w for w in windows if w[0] >= 100.0]
+    if exhausted:
+        with_reset = [w for w in exhausted if w[1] is not None]
+        if with_reset:
+            return max(with_reset, key=lambda w: w[1] or "")
+        return exhausted[0]
+    # Non-exhausted: highest used percent; tie-break by earliest non-None reset.
+    return max(
+        windows,
+        key=lambda w: (
+            w[0],
+            0 if w[1] is not None else -1,
+            -datetime.fromisoformat(w[1].replace("Z", "+00:00")).timestamp() if w[1] is not None else 0.0,
+        ),
+    )
+
+
 def _kimi_percent(data: dict) -> float | None:
     """Used percent from the reply; the top-level `usage` block, else the first window in `limits`."""
-    candidates = [data.get("usage")]
-    candidates += [(w or {}).get("detail") for w in data.get("limits") or [] if isinstance(w, dict)]
-    for block in candidates:
-        if not isinstance(block, dict):
-            continue
-        limit, used = _num(block.get("limit")), _num(block.get("used"))
-        if limit and used is not None:
-            return round(100 * used / limit, 1)
-    return None
+    return _kimi_usage(data)[0]
 
 
 def read_kimi() -> dict:
-    """Read usage with an unexpired CLI token, without launching a prompt to renew it."""
-    token = _kimi_token()
-    if not token:
-        raise RuntimeError("kimi token missing or expired; usage unavailable until the CLI renews it")
-    data = _get("https://api.kimi.ai/coding/v1/usages", {"Authorization": f"Bearer {token}"})
-    percent = _kimi_percent(data)
+    """Read usage with KIMI_API_KEY when configured, else an unexpired CLI token."""
+    api_key = config.load_secrets().get("KIMI_API_KEY", "")
+    if api_key:
+        data = _get("https://api.kimi.com/coding/v1/usages", {"Authorization": f"Bearer {api_key}"})
+    else:
+        token = _kimi_token()
+        if not token:
+            raise RuntimeError("kimi token missing or expired; usage unavailable until the CLI renews it")
+        data = _get("https://api.kimi.ai/coding/v1/usages", {"Authorization": f"Bearer {token}"})
+    percent, reset_iso = _kimi_usage(data)
     if percent is None:
         raise ValueError("no usage figures in the reply")
-    return {"used_percent": percent, "note": "Kimi Code plan usage; limit is configured"}
+    out: dict = {
+        "used_percent": percent,
+        "note": f"Kimi Code plan usage{f', resets {reset_iso}' if reset_iso else ''}; limit is configured",
+    }
+    if reset_iso:
+        out["resets_at"] = reset_iso
+    return out
+
+
+def _opencode_key() -> str:
+    """Active OpenCode Go key from OpenCode's SQLite credential table, else auth.json."""
+    if OPENCODE_DB.is_file():
+        try:
+            conn = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True, timeout=5)
+            try:
+                rows = conn.execute(
+                    "SELECT value, active FROM credential WHERE integration_id = 'opencode-go' ORDER BY time_updated DESC"
+                ).fetchall()
+            finally:
+                conn.close()
+            active = [r for r in rows if r[1] == 1]
+            chosen = active[0] if active else (rows[0] if len(rows) == 1 else None)
+            if chosen is not None:
+                val = json.loads(chosen[0])
+                key = val.get("key") if isinstance(val, dict) else None
+                if isinstance(key, str) and key:
+                    return key
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
+    try:
+        auth = json.loads(OPENCODE_AUTH.read_text())
+        entry = auth.get("opencode-go") if isinstance(auth, dict) else None
+        key = entry.get("key") if isinstance(entry, dict) else None
+        return key if isinstance(key, str) else ""
+    except (OSError, ValueError, TypeError):
+        return ""
 
 
 def read_opencode() -> dict:
-    raise RuntimeError("opencode-go has no usage endpoint (checked 2026-11-01), limit is configured")
+    """Live OpenCode Go usage across rolling, weekly, and monthly windows."""
+    key = _opencode_key()
+    if not key:
+        raise RuntimeError("no opencode-go key found")
+    data = _get("https://opencode.ai/zen/go/v1/usage", {"Authorization": f"Bearer {key}"})
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        raise ValueError("no usage figures in the reply")
+    parsed: list[tuple[str, float, str | None]] = []
+    for name in ("rolling", "weekly", "monthly"):
+        block = usage.get(name)
+        if not isinstance(block, dict):
+            continue
+        pct = _num(block.get("percent"))
+        status = block.get("status")
+        exhausted = (status not in (None, "ok")) or (pct is not None and pct >= 100.0)
+        used = 100.0 if exhausted else pct
+        if used is None:
+            continue
+        parsed.append((name, used, _iso_utc(block.get("resetsAt"))))
+    if not parsed:
+        raise ValueError("no usage figures in the reply")
+    exhausted_rows = [row for row in parsed if row[1] >= 100.0]
+    if exhausted_rows:
+        with_reset = [row for row in exhausted_rows if row[2] is not None]
+        if with_reset:
+            _wname, worst_used, reset_iso = max(with_reset, key=lambda row: row[2] or "")
+        else:
+            _wname, worst_used, reset_iso = exhausted_rows[0]
+    else:
+        _wname, worst_used, reset_iso = max(parsed, key=lambda row: row[1])
+    summary = ", ".join(f"{name} {u:.0f}%" for name, u, _ in parsed)
+    out: dict = {
+        "used_percent": round(worst_used, 1),
+        "note": f"OpenCode Go ({summary}){f', resets {reset_iso}' if reset_iso else ''}; limit is configured",
+    }
+    if reset_iso:
+        out["resets_at"] = reset_iso
+    return out
 
 
 def read_agy() -> dict:

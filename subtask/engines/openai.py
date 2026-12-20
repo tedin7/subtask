@@ -7,6 +7,8 @@ spends real money: cost comes from token usage times configurable prices, and th
 
 from __future__ import annotations
 
+import shutil
+import time
 from pathlib import Path
 
 from .. import config
@@ -70,8 +72,15 @@ class OpenAI(Codex):
         return outcome
 
     def capacity(self) -> Capacity:
-        import time
-
+        if shutil.which(self.binary) is None:
+            return Capacity(
+                0.0,
+                "pct_free",
+                "cli check",
+                time.time(),
+                "high",
+                "codex CLI not installed: engine unavailable",
+            )
         left = group_left()
         if left is None:
             return Capacity(None, "pct_free", "limits.json", time.time(), "none", "no openai limit set")

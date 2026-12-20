@@ -13,7 +13,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
@@ -113,7 +113,7 @@ def parse_capacity(payload: dict) -> Capacity:
             ):
                 raise ValueError("invalid Kimi quota ratio")
             windows.append((100 * (1 - ratio), name, _reset(detail.get("reset_time"))))
-    if not windows or "usage" in payload or "limits" in payload:
+    if not windows:
         # Older services return counters instead of normalized ratios.
         details = [("week", payload.get("usage"))]
         limits = payload.get("limits", [])
@@ -125,10 +125,18 @@ def parse_capacity(payload: dict) -> Capacity:
         for name, detail in details:
             if not isinstance(detail, dict):
                 continue
-            raw_limit, raw_remaining = detail.get("limit"), detail.get("remaining")
+            raw_limit = detail.get("limit")
+            raw_remaining = detail.get("remaining")
             if isinstance(raw_limit, bool) or isinstance(raw_remaining, bool):
                 raise TypeError("invalid Kimi quota counters")
-            limit, remaining = float(raw_limit), float(raw_remaining)
+            limit = float(raw_limit)
+            if raw_remaining is None:
+                raw_used = detail.get("used")
+                if isinstance(raw_used, bool) or raw_used is None:
+                    raise TypeError("invalid Kimi quota counters")
+                remaining = limit - float(raw_used)
+            else:
+                remaining = float(raw_remaining)
             if (
                 not math.isfinite(limit)
                 or not math.isfinite(remaining)
@@ -141,6 +149,8 @@ def parse_capacity(payload: dict) -> Capacity:
         raise ValueError("Kimi quota windows missing")
     free, _, reset = min(windows, key=lambda row: row[0])
     note = "; ".join(f"{name} {value:.1f}% free" for value, name, _ in windows)
+    if reset is not None:
+        note += f"; resets {datetime.fromtimestamp(reset, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
     return Capacity(free, "pct_free", "Kimi managed /usages", time.time(), "high", note, reset)
 
 
@@ -181,8 +191,9 @@ class Kimi(CliAdapter):
             return "unknown"
 
     def capacity(self) -> Capacity:
-        try:
-            base, token = _managed_account(require_fresh=True)
+        from .. import config
+
+        def _probe_url(base: str, token: str) -> Capacity:
             request = urllib.request.Request(
                 base + "/usages",
                 headers={
@@ -200,6 +211,17 @@ class Kimi(CliAdapter):
             if not isinstance(payload, dict):
                 raise TypeError("invalid Kimi quota response")
             return parse_capacity(payload)
+
+        api_key = ""
+        try:
+            try:
+                base, token = _managed_account(require_fresh=True)
+            except (_ManagedTokenNeedsRefresh, OSError, ValueError, TypeError, KeyError):
+                api_key = config.load_secrets().get("KIMI_API_KEY", "")
+                if not api_key:
+                    raise
+                base, token = "https://api.kimi.com/coding/v1", api_key
+            return _probe_url(base, token)
         except _ManagedTokenNeedsRefresh:
             note = "Kimi quota unavailable: CLI token refresh needed; the next Kimi run renews it"
         except urllib.error.HTTPError as exc:

@@ -298,3 +298,105 @@ def test_kimi_falls_back_to_the_window_detail(ll, monkeypatch, tmp_path):
 def test_missing_second_account_key_names_the_admin_key_to_set(ll):
     with pytest.raises(RuntimeError, match="ANTHROPIC_ADMIN_KEY_2 or ANTHROPIC_API_KEY_2"):
         ll.read_claude_api2()
+
+
+def test_kimi_api_key_reads_zero_used_payload_with_remaining_and_reset(ll, monkeypatch, tmp_path):
+    cred_dir = tmp_path / "cred"
+    cred_dir.mkdir()
+    _kimi_cred(cred_dir / "k.json", "expired", -100)
+    monkeypatch.setattr(ll, "KIMI_CREDENTIALS", cred_dir)
+    (tmp_path / "env").write_text("ANTHROPIC_API_KEY=sk-ant-secret\nKIMI_API_KEY=sk-kimi-test-key\n")
+    reply = {
+        "usage": {"limit": "100", "remaining": "100", "resetTime": "2026-12-27T16:00:31.330038Z"},
+        "limits": [
+            {
+                "detail": {
+                    "limit": "100",
+                    "remaining": "100",
+                    "resetTime": "2026-12-20T22:00:31.330038Z",
+                }
+            }
+        ],
+        "usages": {
+            "limit_5h": {"used_ratio": 0, "reset_time": "2026-12-20T22:00:31Z"},
+            "limit_7d": {"used_ratio": 0, "reset_time": "2026-12-27T16:00:31Z"},
+        },
+    }
+    seen = {}
+
+    def get(url, headers):
+        seen["url"] = url
+        seen["auth"] = headers.get("Authorization")
+        return reply
+
+    monkeypatch.setattr(ll, "_get", get)
+    result = ll.read_kimi()
+    assert seen["url"] == "https://api.kimi.com/coding/v1/usages"
+    assert seen["auth"] == "Bearer sk-kimi-test-key"
+    assert result["used_percent"] == 0.0
+    assert result["resets_at"] == "2026-12-20T22:00:31Z"
+    assert "resets 2026-12-20T22:00:31Z" in result["note"]
+
+
+def test_opencode_live_usage_picks_weekly_reset_over_partial_month(ll, monkeypatch, tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / "opencode.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER, time_updated INTEGER)")
+    conn.execute(
+        "INSERT INTO credential VALUES (?, ?, ?, ?)",
+        ("opencode-go", json.dumps({"key": "oc-active-key"}), 1, 200),
+    )
+    conn.execute(
+        "INSERT INTO credential VALUES (?, ?, ?, ?)",
+        ("opencode-go", json.dumps({"key": "oc-old-key"}), 0, 100),
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(ll, "OPENCODE_DB", db_path)
+    reply = {
+        "usage": {
+            "rolling": {"percent": 0, "status": "ok", "resetsAt": "2026-12-21T00:20:10.302Z"},
+            "weekly": {"percent": 100, "status": "exceeded", "resetsAt": "2026-12-21T00:00:00.000Z"},
+            "monthly": {"percent": 50, "status": "ok", "resetsAt": "2027-01-15T16:03:46.000Z"},
+        }
+    }
+    seen = {}
+
+    def get(url, headers):
+        seen["url"] = url
+        seen["auth"] = headers.get("Authorization")
+        return reply
+
+    monkeypatch.setattr(ll, "_get", get)
+    result = ll.read_opencode()
+    assert seen["url"] == "https://opencode.ai/zen/go/v1/usage"
+    assert seen["auth"] == "Bearer oc-active-key"
+    assert result["used_percent"] == 100.0
+    assert result["resets_at"] == "2026-12-21T00:00:00Z"
+    assert "resets 2026-12-21T00:00:00Z" in result["note"]
+    assert "weekly 100%" in result["note"]
+
+
+def test_opencode_live_usage_free_when_all_windows_under_100(ll, monkeypatch, tmp_path):
+    auth_path = tmp_path / "opencode-auth.json"
+    auth_path.write_text(json.dumps({"opencode-go": {"key": "oc-auth-key"}}))
+    monkeypatch.setattr(ll, "OPENCODE_AUTH", auth_path)
+    reply = {
+        "usage": {
+            "rolling": {"percent": 12, "status": "ok", "resetsAt": "2026-12-21T03:00:00Z"},
+            "weekly": {"percent": 35, "status": "ok", "resetsAt": "2026-12-27T00:00:00Z"},
+            "monthly": {"percent": 50, "status": "ok", "resetsAt": "2027-01-15T16:03:46Z"},
+        }
+    }
+    monkeypatch.setattr(ll, "_get", lambda url, headers: reply)
+    result = ll.read_opencode()
+    assert result["used_percent"] == 50.0
+    assert result["resets_at"] == "2027-01-15T16:03:46Z"
+
+
+def test_read_codex_missing_auth_reports_clear_error(ll, monkeypatch, tmp_path):
+    monkeypatch.setattr(ll, "CODEX_AUTH", tmp_path / "missing-auth.json")
+    with pytest.raises(RuntimeError, match="codex auth.json missing"):
+        ll.read_codex()

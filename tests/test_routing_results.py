@@ -419,3 +419,71 @@ def test_block_with_reset_expires_at_reset(home, monkeypatch):
     assert capacity.snapshot(refresh=True)["fake"]["value"] == 0.0
     now[0] += 3600
     assert capacity._hint("fake") is None
+
+
+def test_live_opencode_quota_overrides_open_ended_hint(home, monkeypatch):
+    from subtask import capacity, live_limits
+
+    capacity.note_exhausted("opencode-go", None, "OpenCode Go limit is used up")
+    monkeypatch.setattr(
+        live_limits,
+        "read_opencode",
+        lambda: {
+            "used_percent": 15.0,
+            "resets_at": "2026-12-21T00:00:00Z",
+            "note": "OpenCode Go (rolling 0%, weekly 15%, monthly 10%), resets 2026-12-21T00:00:00Z; limit is configured",
+        },
+    )
+    snap = capacity.snapshot(refresh=True)
+    assert snap["opencode-go"]["value"] == pytest.approx(85.0)
+    assert snap["opencode-go"]["source"] == "OpenCode Go /usage"
+    assert capacity._hint("opencode-go") is None
+
+
+def test_live_opencode_exhausted_preserves_reset_over_open_ended_hint(home, monkeypatch):
+    from subtask import capacity, live_limits
+
+    capacity.note_exhausted("opencode-go", None, "OpenCode Go limit is used up")
+    monkeypatch.setattr(
+        live_limits,
+        "read_opencode",
+        lambda: {
+            "used_percent": 100.0,
+            "resets_at": "2026-12-21T00:00:00Z",
+            "note": "OpenCode Go (rolling 0%, weekly 100%, monthly 50%), resets 2026-12-21T00:00:00Z; limit is configured",
+        },
+    )
+    snap = capacity.snapshot(refresh=True)
+    assert snap["opencode-go"]["value"] == 0.0
+    assert snap["opencode-go"]["source"] == "OpenCode Go /usage"
+    assert snap["opencode-go"]["resets_at"] is not None
+    assert "2026-12-21T00:00:00Z" in snap["opencode-go"]["note"]
+
+
+def test_claude_api_capacity_reports_tighter_group_remainder(home, monkeypatch):
+    from subtask import config, ledger
+    from subtask.engines.claude_api import ClaudeApi
+
+    monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api": 200.0, "claude-api2": 198.78})
+    monkeypatch.setattr(config, "MONTHLY_CAP_USD", 781.0)
+    monkeypatch.setattr(ledger, "_group_used", lambda m, g: 196.79 if g == "claude-api2" else 0.0)
+    (home / "env").write_text("ANTHROPIC_API_KEY_2=sk-ant-test-2-000000\n")
+    adapter = ClaudeApi("opus-api2", "opus", "ANTHROPIC_API_KEY_2")
+    monkeypatch.setattr(adapter, "uses_adaption_bridge", lambda model=None: False)
+    cap = adapter.capacity()
+    assert "1.99$ of 199$ left this month" in cap.note
+
+
+def test_codex_capacity_reports_missing_cli_and_missing_auth(monkeypatch, tmp_path):
+    from subtask.engines import codex
+
+    monkeypatch.setattr(codex.shutil, "which", lambda _b: None)
+    cap_cli = codex.Codex().capacity()
+    assert cap_cli.value == 0.0
+    assert "not installed" in cap_cli.note
+
+    monkeypatch.setattr(codex.shutil, "which", lambda _b: "/usr/bin/codex")
+    monkeypatch.setattr(codex.Path, "home", lambda: tmp_path)
+    cap_auth = codex.Codex().capacity()
+    assert cap_auth.value == 0.0
+    assert "auth.json missing" in cap_auth.note

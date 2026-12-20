@@ -236,6 +236,12 @@ class ClaudeApi(Adapter):
                 return Capacity(0.0, "pct_free", "live cost report", time.time(), "high",
                                 "provider rejected the key (HTTP 401): engine unavailable")  # fmt: skip
         left = cap - ledger.committed()
+        if not bridged:
+            from .. import live_limits
+
+            gl = ledger.group_left(live_limits.group_of(self.name))
+            if gl is not None and gl[0] < left:
+                left, cap = gl
         return Capacity(
             max(0.0, 100 * left / cap) if cap > 0 else 0.0,
             "pct_free",

@@ -28,6 +28,8 @@ def isolate_live_limits_cache(tmp_path, monkeypatch):
     from subtask import live_limits
 
     monkeypatch.setattr(live_limits, "CACHE_FILE", tmp_path / "live-limits-cache.json")
+    monkeypatch.setattr(live_limits, "OPENCODE_DB", tmp_path / "missing-opencode.db")
+    monkeypatch.setattr(live_limits, "OPENCODE_AUTH", tmp_path / "missing-opencode-auth.json")
 
 
 @pytest.fixture

@@ -266,6 +266,16 @@ def _group_used(month: str, group: str) -> float:
     return max(books, live) if live is not None else books
 
 
+def group_left(group: str) -> tuple[float, float] | None:
+    """(remaining_usd, limit_usd) for `group` this month, or None if no limit is configured."""
+    limit = config.ENGINE_LIMITS_USD.get(group)
+    if limit is None:
+        return None
+    with locked():
+        used = _group_used(month_of(), group)
+    return max(0.0, limit - used), limit
+
+
 def committed(month: str | None = None) -> float:
     """Spent plus still reserved this month (what counts against the cap)."""
     with locked():

@@ -6,9 +6,11 @@ import functools
 import shutil
 import subprocess
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
-from .base import Capabilities, CliAdapter, RunContext, describe_command, json_line, short_command
+from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
 
 
 @functools.lru_cache(maxsize=1)
@@ -107,3 +109,34 @@ class OpenCodeGo(OpenCode):
     name = "opencode-go"
     model = "opencode-go/deepseek-v4.1-flash#max"
     extra = ("--standalone",)
+
+    def capacity(self) -> Capacity:
+        from .. import live_limits
+
+        try:
+            reading = live_limits.read_opencode()
+            free = max(0.0, 100.0 - float(reading["used_percent"]))
+            reset_iso = reading.get("resets_at")
+            reset_epoch = None
+            if isinstance(reset_iso, str) and reset_iso:
+                reset_epoch = (
+                    datetime.fromisoformat(reset_iso.replace("Z", "+00:00")).astimezone(UTC).timestamp()
+                )
+            return Capacity(
+                free,
+                "pct_free",
+                "OpenCode Go /usage",
+                time.time(),
+                "high",
+                str(reading.get("note") or ""),
+                resets_at=reset_epoch,
+            )
+        except Exception as exc:  # noqa: BLE001 (never crash snapshot on provider failure)
+            return Capacity(
+                None,
+                "pct_free",
+                "OpenCode Go /usage",
+                time.time(),
+                "none",
+                f"OpenCode Go quota unavailable: {type(exc).__name__}",
+            )

@@ -18,6 +18,7 @@ from . import config, jobs
 from .engines import registry
 
 CACHE_TTL_S = 120
+_LIVE_QUOTA_SOURCES = frozenset({"Kimi managed /usages", "OpenCode Go /usage", "agy usage"})
 
 
 def _cache():
@@ -179,15 +180,36 @@ def snapshot(refresh: bool = False) -> dict[str, dict]:
                        "confidence": "none", "note": f"{type(exc).__name__}: {exc}"[:120]}  # fmt: skip
         hint = _hint(name, hints)
         if hint and not (_uses_bridge(adapter) and hint.get("message") in _ANTHROPIC_HINT_MESSAGES):
+            is_live_high = (
+                reading.get("source") in _LIVE_QUOTA_SOURCES
+                and reading.get("confidence") == "high"
+                and reading.get("value") is not None
+            )
+            hint_until = hint.get("until")
+            if is_live_high and reading["value"] > 0 and (
+                hint_until is None or float(reading.get("ts") or 0) > float(hint.get("seen") or 0)
+            ):
+                if hint_until is None:
+                    stale_hints.append(name)
+                return name, reading
+            if is_live_high and reading["value"] == 0 and reading.get("resets_at") is not None and hint_until is None:
+                return name, reading
             reading = {**reading, "value": 0.0, "confidence": "high", "source": "last run: quota exhausted",
-                       "note": hint["message"], "ts": hint["seen"], "resets_at": hint.get("until")}  # fmt: skip
+                       "note": hint["message"], "ts": hint["seen"], "resets_at": hint_until}  # fmt: skip
         return name, reading
 
+    stale_hints: list[str] = []
     if len(all_eng) > 1:
         with ThreadPoolExecutor(max_workers=min(8, len(all_eng))) as pool:
             out = dict(pool.map(_probe_one, all_eng))
     else:
         out = dict(_probe_one(item) for item in all_eng)
+    if stale_hints:
+        with _hints_locked():
+            current = jobs.read_json(_hints())
+            cleaned = {k: v for k, v in current.items() if k not in stale_hints or v.get("until") is not None}
+            if cleaned != current:
+                jobs.write_json(_hints(), cleaned)
     config.HOME.mkdir(parents=True, exist_ok=True)
     jobs.write_json(cache, {"v": 2, "engines": out})  # atomic: parallel readers never see half a file
     return out

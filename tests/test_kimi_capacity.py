@@ -294,3 +294,53 @@ def test_resume_refuses_recorded_effort_that_disagrees_with_original_job(tmp_pat
     )
     with pytest.raises(ValueError, match="Invalid recorded Kimi thinking effort"):
         kimi.Kimi().run(ctx)
+
+
+def test_usages_payload_ignores_missing_legacy_remaining():
+    reading = kimi.parse_capacity(
+        {
+            "usage": {"limit": "100", "used": "100"},
+            "usages": {
+                "limit_5h": {"used_ratio": 1.0, "reset_time": "2026-12-20T22:00:31Z"},
+                "limit_7d": {"used_ratio": 0.2, "reset_time": "2026-12-27T16:00:31Z"},
+            },
+        }
+    )
+    assert reading.value == 0.0
+    assert reading.resets_at == 1797804031
+    assert "resets 2026-12-20T22:00:31Z" in reading.note
+
+
+def test_capacity_uses_kimi_api_key_when_cli_token_expired(tmp_path, monkeypatch):
+    from subtask import config
+
+    home = account(tmp_path, monkeypatch)
+    (home / "credentials/account.json").write_text(
+        json.dumps({"access_token": "expired", "expires_at": kimi.time.time() - 60})
+    )
+    monkeypatch.setattr(config, "load_secrets", lambda: {"KIMI_API_KEY": "sk-kimi-live-test"})
+    seen = {}
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return b'{"usage":{"limit":"100","remaining":"100"},"usages":{"limit_5h":{"used_ratio":0,"reset_time":"2026-12-20T22:00:31Z"}}}'
+
+    class Opener:
+        def open(self, request, timeout):
+            seen["url"] = request.full_url
+            seen["auth"] = dict(request.header_items())["Authorization"]
+            return Reply()
+
+    monkeypatch.setattr(kimi.urllib.request, "build_opener", lambda *a: Opener())
+    reading = kimi.Kimi().capacity()
+    assert reading.value == 100.0
+    assert reading.confidence == "high"
+    assert seen["url"] == "https://api.kimi.com/coding/v1/usages"
+    assert seen["auth"] == "Bearer sk-kimi-live-test"
+    assert "resets 2026-12-20T22:00:31Z" in reading.note
