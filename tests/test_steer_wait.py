@@ -140,7 +140,9 @@ def test_inspect_tails_and_filters_the_raw_log(home, monkeypatch):
     wait_final(job)
     out = core.inspect(job)
     assert "output-1.jsonl:" in out and "pytest" in out
-    assert "pytest" not in core.inspect(job, grep="summary").split("\n", 1)[1]
+    filtered = core.inspect(job, grep="summary").split("\n", 1)[1]
+    # the cut notice names the job folder, which is under pytest's tmp
+    assert "pytest" not in filtered.split("\n[lines cut")[0]
     assert core.inspect(job, tail=0).startswith("tail must be")
     assert core.inspect("st-ffffffffff").startswith("unknown job")
 

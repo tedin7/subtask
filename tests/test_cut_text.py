@@ -42,7 +42,9 @@ def test_inspect_says_when_it_cuts_a_line_and_how_to_read_the_answer(home):
     log = jobs.job_dir(job) / "output-1.jsonl"
     log.write_text("x" * 400 + "\n")
 
-    assert f"lines cut at 300 characters; whole answer: subtask result {job} --full" in core.inspect(job)
+    out = core.inspect(job)
+    assert f"lines cut at 300 characters; final answer: subtask result {job} --full" in out
+    assert f"raw logs (not redacted): {log.parent}" in out
 
     log.write_text("short\n")
 
@@ -57,3 +59,14 @@ def test_inspect_masks_a_secret_that_the_line_cut_would_split(home):
     (jobs.job_dir(job) / "output-1.jsonl").write_text("x" * 270 + " " + token + "\n")
 
     assert "ghp_" not in core.inspect(job)
+
+
+def test_inspect_masks_a_private_key_that_tail_or_grep_would_split(home):
+    from subtask import core, jobs
+
+    job = _finished_job("## Summary\n- one finding\n")
+    pem = ["-----BEGIN PRIVATE KEY-----", "c3ludGhldGljLWJvZHk", "-----END PRIVATE KEY-----"]  # synthetic
+    (jobs.job_dir(job) / "output-1.jsonl").write_text("\n".join(pem) + "\n")
+
+    assert "c3ludGhldGlj" not in core.inspect(job, tail=2)
+    assert "c3ludGhldGlj" not in core.inspect(job, grep="c3lu")

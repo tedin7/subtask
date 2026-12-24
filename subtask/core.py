@@ -1345,17 +1345,21 @@ def inspect(job_id: str, tail: int = 80, grep: str | None = None) -> str:
     for name in names:
         path = folder / name
         if path.is_file():
-            text = path.read_text(errors="replace")
+            # redact the whole file: tail, grep or the cut would split a secret out of its pattern
+            text = redact(path.read_text(errors="replace"))
             lines += [f"{name}: {line}" for line in text.splitlines() if line.strip()]
     if grep:
         lines = [line for line in lines if grep.lower() in line.lower()]
     telemetry.count_call([job_id], "inspect")
     if not lines:
         return f"{_line(job_id)}\nno log lines" + (f" matching {grep!r}" if grep else "")
-    shown = redact("\n".join(lines[-tail:])).split("\n")  # redact first: a cut secret no longer matches
+    shown = lines[-tail:]
     body = "\n".join(line[:INSPECT_WIDTH] for line in shown)
     if any(len(line) > INSPECT_WIDTH for line in shown):
-        body += f"\n[lines cut at {INSPECT_WIDTH} characters; whole answer: subtask result {job_id} --full]"
+        body += (
+            f"\n[lines cut at {INSPECT_WIDTH} characters; final answer: subtask result {job_id} --full; "
+            f"raw logs (not redacted): {folder}]"
+        )
     return f"{_line(job_id)}\n{body}"
 
 
