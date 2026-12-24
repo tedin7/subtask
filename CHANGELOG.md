@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- `result` says how many lines the summary leaves out and how to read them (`--full`); `inspect` says when it cuts long lines and redacts secrets before cutting them (F-21883).
+- Engine output reaches `output-N.jsonl` line by line while the job runs, so live readers see it and a killed runner keeps it (F-22037).
+
+### Changed
 - Review jobs get the branch diff (upstream...base, whole functions) and few-step rules in the brief: the
   same DeepSeek review went from 14 minutes and 34 steps to 7 minutes and 20 steps.
 

@@ -1065,6 +1065,15 @@ def summary_of(text: str) -> str:
 _summary = summary_of
 
 
+def _summary_with_notice(job_id: str, text: str) -> str:
+    """The summary, saying so when it leaves lines out: review findings often sit above it (F-21883)."""
+    body = summary_of(text)
+    left = sum(bool(line.strip()) for line in text.splitlines()) - len(body.splitlines())
+    if left <= 0:
+        return body
+    return f"{body}\n[{left} more lines not shown: subtask result {job_id} --full]"
+
+
 def result(job_id: str, full: bool = False, evidence: bool = False, _count: bool = True) -> str:
     folder = jobs.job_dir(job_id)
     st, sp = auto_review.current(job_id, jobs.status(job_id)), jobs.spec(job_id)
@@ -1127,7 +1136,7 @@ def result(job_id: str, full: bool = False, evidence: bool = False, _count: bool
     head += "\nreceipt: " + binding["status"] + " · deployment: unproven"
     if binding.get("missing"):
         head += " · " + ", ".join(binding["missing"])
-    body = text if full else summary_of(text)
+    body = text if full else _summary_with_notice(job_id, text)
     return f"{head}\n{body}"
 
 
@@ -1320,6 +1329,7 @@ def steer(job_id: str, action: str, instruction: str | None = None) -> str:
 
 
 INSPECT_FILES = ("worker-stderr.log", "worker.log")
+INSPECT_WIDTH = 300
 
 
 def inspect(job_id: str, tail: int = 80, grep: str | None = None) -> str:
@@ -1342,8 +1352,11 @@ def inspect(job_id: str, tail: int = 80, grep: str | None = None) -> str:
     telemetry.count_call([job_id], "inspect")
     if not lines:
         return f"{_line(job_id)}\nno log lines" + (f" matching {grep!r}" if grep else "")
-    body = "\n".join(line[:300] for line in lines[-tail:])
-    return f"{_line(job_id)}\n{redact(body)}"
+    shown = redact("\n".join(lines[-tail:])).split("\n")  # redact first: a cut secret no longer matches
+    body = "\n".join(line[:INSPECT_WIDTH] for line in shown)
+    if any(len(line) > INSPECT_WIDTH for line in shown):
+        body += f"\n[lines cut at {INSPECT_WIDTH} characters; whole answer: subtask result {job_id} --full]"
+    return f"{_line(job_id)}\n{body}"
 
 
 def _exclude_reports(git_dir: str) -> None:
