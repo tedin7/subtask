@@ -227,7 +227,8 @@ class CliAdapter(Adapter):
         stderr_from = stderr_log.stat().st_size if stderr_log.exists() else 0
         limit = self.run_timeout(ctx)
         timed_out = [False]
-        with raw.open("a") as keep, stderr_log.open("a") as err:
+        # line buffered: readers follow the job live, and a killed runner loses nothing already printed
+        with raw.open("a", buffering=1) as keep, stderr_log.open("a") as err:
             proc = subprocess.Popen(
                 argv,
                 cwd=ctx.spec["cwd"],
