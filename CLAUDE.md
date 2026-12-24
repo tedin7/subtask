@@ -22,3 +22,7 @@
 - Ogni punto che proponi finisce fatto, in una voce con data, o in una domanda per me. Mai lasciato a metà in chat.
 - I token non sono un limite: lavoro lungo, sotto-agenti (rispettando il carico della macchina), prove e riletture sono voluti quando migliorano il risultato.
 - Confine: vale quando ti scrivo io in chat. Un agente lanciato dal loop, o la chat del loop, non fa domande che aspettano: scrive il dubbio nel rapporto o in una voce e va avanti con il resto.
+
+## Software Craft
+
+Software is art. There is beauty and elegance in code.
