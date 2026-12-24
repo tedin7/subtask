@@ -240,16 +240,14 @@ class CliAdapter(Adapter):
             )
             timer: threading.Timer | None = None
             if limit is not None and limit > 0:
+
                 def _on_timeout() -> None:
                     timed_out[0] = True
+                    proc.terminate()  # no-op on a process that already exited, like kill
                     try:
-                        proc.terminate()
                         proc.wait(timeout=5)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
 
                 timer = threading.Timer(limit, _on_timeout)
                 timer.daemon = True

@@ -65,7 +65,10 @@ def _ledger_spent(group: str) -> float:
 
     total = 0.0
     for row in ledger.spend_rows():
-        if row.get("op") == "settle" and (row.get("group") or group_of(str(row.get("engine") or ""))) == group:
+        if (
+            row.get("op") == "settle"
+            and (row.get("group") or group_of(str(row.get("engine") or ""))) == group
+        ):
             total += _num(row.get("usd")) or 0.0
     return total
 
@@ -289,7 +292,7 @@ def _kimi_usage(data: dict) -> tuple[float | None, str | None]:
         key=lambda w: (
             w[0],
             0 if w[1] is not None else -1,
-            -datetime.fromisoformat(w[1].replace("Z", "+00:00")).timestamp() if w[1] is not None else 0.0,
+            -datetime.fromisoformat(w[1]).timestamp() if w[1] is not None else 0.0,
         ),
     )
 
@@ -358,7 +361,7 @@ def read_opencode() -> dict:
     data = _get("https://opencode.ai/zen/go/v1/usage", {"Authorization": f"Bearer {key}"})
     usage = data.get("usage")
     if not isinstance(usage, dict):
-        raise ValueError("no usage figures in the reply")
+        raise ValueError("no usage figures in the reply")  # noqa: TRY004 (callers catch ValueError)
     parsed: list[tuple[str, float, str | None]] = []
     for name in ("rolling", "weekly", "monthly"):
         block = usage.get(name)

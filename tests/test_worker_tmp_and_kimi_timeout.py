@@ -1,8 +1,8 @@
 """Behavioral tests for per-job tmp cleanup and Kimi CLI timeout."""
+
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from subtask import runners, worker
 from subtask.engines.base import Capabilities, CliAdapter, RunContext

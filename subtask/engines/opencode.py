@@ -119,9 +119,7 @@ class OpenCodeGo(OpenCode):
             reset_iso = reading.get("resets_at")
             reset_epoch = None
             if isinstance(reset_iso, str) and reset_iso:
-                reset_epoch = (
-                    datetime.fromisoformat(reset_iso.replace("Z", "+00:00")).astimezone(UTC).timestamp()
-                )
+                reset_epoch = datetime.fromisoformat(reset_iso).astimezone(UTC).timestamp()
             return Capacity(
                 free,
                 "pct_free",

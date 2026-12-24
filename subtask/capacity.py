@@ -186,13 +186,20 @@ def snapshot(refresh: bool = False) -> dict[str, dict]:
                 and reading.get("value") is not None
             )
             hint_until = hint.get("until")
-            if is_live_high and reading["value"] > 0 and (
-                hint_until is None or float(reading.get("ts") or 0) > float(hint.get("seen") or 0)
+            if (
+                is_live_high
+                and reading["value"] > 0
+                and (hint_until is None or float(reading.get("ts") or 0) > float(hint.get("seen") or 0))
             ):
                 if hint_until is None:
                     stale_hints.append(name)
                 return name, reading
-            if is_live_high and reading["value"] == 0 and reading.get("resets_at") is not None and hint_until is None:
+            if (
+                is_live_high
+                and reading["value"] == 0
+                and reading.get("resets_at") is not None
+                and hint_until is None
+            ):
                 return name, reading
             reading = {**reading, "value": 0.0, "confidence": "high", "source": "last run: quota exhausted",
                        "note": hint["message"], "ts": hint["seen"], "resets_at": hint_until}  # fmt: skip

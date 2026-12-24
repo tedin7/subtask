@@ -23,7 +23,9 @@ def test_tmux_kill_server_in_a_job_leaves_the_user_server_alive(tmp_path, monkey
         env = runners.minimal_env()
         env.update(worker._isolated_vars("st-1", {}, folder, "worktree"))
         subprocess.run(["tmux", "kill-server"], env=env, capture_output=True, timeout=10, check=False)
-        alive = subprocess.run(["tmux", "has-session", "-t", "user"], capture_output=True, timeout=10, check=False)
+        alive = subprocess.run(
+            ["tmux", "has-session", "-t", "user"], capture_output=True, timeout=10, check=False
+        )
         assert alive.returncode == 0
     finally:
         subprocess.run(["tmux", "kill-session", "-t", "user"], capture_output=True, timeout=10, check=False)

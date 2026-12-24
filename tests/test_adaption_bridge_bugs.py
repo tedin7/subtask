@@ -64,7 +64,6 @@ def test_anthropic_credit_block_isolated_from_bridged_sonnet(isolated_env) -> No
 
 
 def test_stale_anthropic_hint_ignored_when_bridged_but_non_anthropic_honored(isolated_env) -> None:
-    engines = isolated_env
     # Pre-existing Anthropic credit exhausted hint on sonnet-api is ignored when bridge is active.
     capacity.note_exhausted("sonnet-api", time.time() + 3600, "provider credit exhausted")
     snap = capacity.snapshot(refresh=True)
@@ -82,7 +81,7 @@ def test_bridged_capacity_bypasses_missing_key_and_401_report(
 ) -> None:
     monkeypatch.setattr(config, "HOME", tmp_path)
     monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
-    monkeypatch.setattr(config, "load_secrets", lambda: {})
+    monkeypatch.setattr(config, "load_secrets", dict)
     monkeypatch.setattr(capacity, "key_rejected_by_report", lambda _k: True)
     monkeypatch.setattr(
         "subtask.engines.claude_api._adaption_bridge_url",
@@ -172,7 +171,7 @@ def test_bridged_sonnet_api2_isolated_from_claude_api2_cap(
     monkeypatch.setattr(config, "HOME", tmp_path)
     monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 20.0})
-    monkeypatch.setattr(config, "load_secrets", lambda: {})
+    monkeypatch.setattr(config, "load_secrets", dict)
     monkeypatch.setattr(live_limits, "cached_spent", lambda _g: None)
 
     sonnet2 = ClaudeApi("sonnet-api2", "claude-sonnet-4-6")
@@ -213,8 +212,14 @@ def test_bridged_sonnet_api2_isolated_from_claude_api2_cap(
 
     # Still honors an explicit 'adaption' limit when set.
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 20.0, "adaption": 4.0})
-    assert ledger.reserve("r-over-adaption", "j-over-adaption", 2.0, engine="sonnet-api2", group="adaption") is None
-    assert ledger.reserve("r-within-adaption", "j-within-adaption", 1.0, engine="sonnet-api2", group="adaption") is not None
+    assert (
+        ledger.reserve("r-over-adaption", "j-over-adaption", 2.0, engine="sonnet-api2", group="adaption")
+        is None
+    )
+    assert (
+        ledger.reserve("r-within-adaption", "j-within-adaption", 1.0, engine="sonnet-api2", group="adaption")
+        is not None
+    )
 
 
 def test_unbridged_sonnet_api2_rejected_and_legacy_rows_count_toward_claude_api2(
@@ -223,7 +228,7 @@ def test_unbridged_sonnet_api2_rejected_and_legacy_rows_count_toward_claude_api2
     monkeypatch.setattr(config, "HOME", tmp_path)
     monkeypatch.setattr(config, "MONTHLY_CAP_USD", 100.0)
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 10.0})
-    monkeypatch.setattr(config, "load_secrets", lambda: {})
+    monkeypatch.setattr(config, "load_secrets", dict)
     monkeypatch.setattr(live_limits, "cached_spent", lambda _g: None)
 
     sonnet2 = ClaudeApi("sonnet-api2", "claude-sonnet-4-6")
@@ -299,7 +304,9 @@ def test_adaption_bridge_url_routes_haiku_only_when_bridge_exposes_haiku_model(
     # 1. Bridge exposing haiku_model routes both sonnet and haiku, never opus.
     monkeypatch.setattr(
         "urllib.request.urlopen",
-        lambda _url, timeout=1.0: FakeResp(200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'),
+        lambda _url, timeout=1.0: FakeResp(
+            200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'
+        ),
     )
     assert claude_api._adaption_bridge_url("haiku") == "http://127.0.0.1:18230"
     assert claude_api._adaption_bridge_url("claude-haiku-4-5-20251001") == "http://127.0.0.1:18230"
@@ -317,7 +324,9 @@ def test_adaption_bridge_url_routes_haiku_only_when_bridge_exposes_haiku_model(
     # 3. ARVOS_ADAPTION_HAIKU=off disables only haiku bridging.
     monkeypatch.setattr(
         "urllib.request.urlopen",
-        lambda _url, timeout=1.0: FakeResp(200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'),
+        lambda _url, timeout=1.0: FakeResp(
+            200, b'{"status":"ok","model":"glm-5.2","haiku_model":"qwen3.5-397b"}'
+        ),
     )
     monkeypatch.setenv("ARVOS_ADAPTION_HAIKU", "off")
     assert claude_api._adaption_bridge_url("haiku") is None

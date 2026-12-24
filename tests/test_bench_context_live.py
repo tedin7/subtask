@@ -4,8 +4,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "bench"))
-import context_compaction as cc  # noqa: E402
-import context_compaction_live as live  # noqa: E402
+import context_compaction as cc
+import context_compaction_live as live
 
 
 def test_last_line_is_last_non_empty_line_with_spaces_collapsed():

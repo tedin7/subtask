@@ -209,7 +209,22 @@ def main() -> int:
     if a.cmd in ("install", "uninstall") or (a.cmd == "doctor" and a.client):
         return install_commands.run(a)
 
-    if a.cmd in ("plan", "start", "wait", "status", "result", "reply", "stop", "cleanup", "engines", "board", "steer", "inspect", "limits", "spend"):
+    if a.cmd in (
+        "plan",
+        "start",
+        "wait",
+        "status",
+        "result",
+        "reply",
+        "stop",
+        "cleanup",
+        "engines",
+        "board",
+        "steer",
+        "inspect",
+        "limits",
+        "spend",
+    ):
         core = _core()
 
     if a.cmd == "plan":

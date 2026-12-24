@@ -343,7 +343,9 @@ def test_opencode_live_usage_picks_weekly_reset_over_partial_month(ll, monkeypat
 
     db_path = tmp_path / "opencode.db"
     conn = sqlite3.connect(db_path)
-    conn.execute("CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER, time_updated INTEGER)")
+    conn.execute(
+        "CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER, time_updated INTEGER)"
+    )
     conn.execute(
         "INSERT INTO credential VALUES (?, ?, ?, ?)",
         ("opencode-go", json.dumps({"key": "oc-active-key"}), 1, 200),

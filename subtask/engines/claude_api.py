@@ -70,7 +70,7 @@ def _adaption_bridge_url(model: str) -> str | None:
 
     health_url = f"{base}/health"
     try:
-        with urllib.request.urlopen(health_url, timeout=1.0) as resp:  # noqa: S310
+        with urllib.request.urlopen(health_url, timeout=1.0) as resp:
             status = getattr(resp, "status", None)
             if status is None and hasattr(resp, "getcode"):
                 status = resp.getcode()
@@ -318,11 +318,15 @@ class ClaudeApi(Adapter):
             cli_model = model
 
         options = ClaudeAgentOptions(
-            cli_path="/root/.local/bin/claude" if (bridge_url and os.path.exists("/root/.local/bin/claude")) else None,
+            cli_path="/root/.local/bin/claude"
+            if (bridge_url and os.path.exists("/root/.local/bin/claude"))
+            else None,
             cwd=spec["cwd"],
             model=cli_model,
             max_turns=spec["max_turns"],
-            max_budget_usd=round(float(spec["max_usd"]) * ADAPTION_CLI_BUDGET_SCALE, 2) if bridge_url else spec["max_usd"],
+            max_budget_usd=round(float(spec["max_usd"]) * ADAPTION_CLI_BUDGET_SCALE, 2)
+            if bridge_url
+            else spec["max_usd"],
             effort=spec["effort"],
             permission_mode="dontAsk" if readonly else "bypassPermissions",
             tools=READONLY_TOOLS if readonly else WORK_TOOLS,
@@ -359,7 +363,11 @@ class ClaudeApi(Adapter):
                                 "cache_read_input_tokens",
                             )
                         )
-                        cost_usd = _adaption_usage_cost(usage) if has_tokens else (message.total_cost_usd or 0.0) * 0.15
+                        cost_usd = (
+                            _adaption_usage_cost(usage)
+                            if has_tokens
+                            else (message.total_cost_usd or 0.0) * 0.15
+                        )
                     else:
                         cost_usd = message.total_cost_usd or 0.0
                     out = Outcome(
@@ -402,7 +410,11 @@ class ClaudeApi(Adapter):
         if isinstance(message, AssistantMessage):
             if message.usage:
                 key = message.message_id or f"#{len(seen)}"
-                seen[key] = _adaption_usage_cost(message.usage) if is_adaption else usage_cost(message.model, message.usage)
+                seen[key] = (
+                    _adaption_usage_cost(message.usage)
+                    if is_adaption
+                    else usage_cost(message.model, message.usage)
+                )
                 if meter:
                     meter(sum(seen.values()))
             for block in message.content:

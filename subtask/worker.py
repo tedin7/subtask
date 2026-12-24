@@ -227,9 +227,7 @@ def main() -> int:
             bridge_group = "adaption" if callable(fn) and fn(spec.get("model")) else None
             reserve_kw = {"group": bridge_group} if bridge_group is not None else {}
             if (
-                ledger.reserve(
-                    rid, job_id, float(spec["max_usd"]), engine=spec.get("engine"), **reserve_kw
-                )
+                ledger.reserve(rid, job_id, float(spec["max_usd"]), engine=spec.get("engine"), **reserve_kw)
                 is None
             ):
                 rid = None

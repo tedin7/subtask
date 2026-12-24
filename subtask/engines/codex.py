@@ -61,7 +61,9 @@ class Codex(CliAdapter):
         effort = spec.get("effort")
         if effort in ("minimal", "low", "medium", "high", "xhigh"):
             argv += ["-c", f'model_reasoning_effort="{effort}"']
-        if spec.get("fast") or effort == "low":  # tier=fast / fast=True / effort=low: Codex Ultra fast service tier
+        if (
+            spec.get("fast") or effort == "low"
+        ):  # tier=fast / fast=True / effort=low: Codex Ultra fast service tier
             argv += ["-c", 'service_tier="ultrafast"']
         argv += ["resume", ctx.resume, "--", ctx.prompt] if ctx.resume else ["--", ctx.prompt]
         return argv

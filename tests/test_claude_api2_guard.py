@@ -20,7 +20,9 @@ def _context(tmp_path):
 
 def test_start_refuses_401_before_reserving_or_spawning(home, monkeypatch):
     monkeypatch.setattr(
-        config, "load_secrets", lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"}
+        config,
+        "load_secrets",
+        lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"},
     )
     monkeypatch.setattr(live_limits, "read_claude_api2", _unauthorized)
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 200.0})
@@ -51,7 +53,9 @@ def test_error_does_not_expose_provider_text(home, monkeypatch):
 @pytest.mark.parametrize("name", ["sonnet-api2", "opus-api2", "haiku-api2"])
 def test_worker_rechecks_and_blocks_401(home, monkeypatch, name):
     monkeypatch.setattr(
-        config, "load_secrets", lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"}
+        config,
+        "load_secrets",
+        lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"},
     )
     monkeypatch.setattr(live_limits, "read_claude_api2", _unauthorized)
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 200.0})
@@ -67,7 +71,9 @@ def test_worker_rechecks_and_blocks_401(home, monkeypatch, name):
 
 def test_worker_allows_successful_report(home, monkeypatch):
     monkeypatch.setattr(
-        config, "load_secrets", lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"}
+        config,
+        "load_secrets",
+        lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"},
     )
     monkeypatch.setattr(live_limits, "read_claude_api2", lambda: {"spent_usd": 1.0})
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 200.0})
@@ -82,7 +88,9 @@ def test_worker_allows_successful_report(home, monkeypatch):
 
 def test_start_checks_live_bill_even_if_cached_value_is_old(home, monkeypatch):
     monkeypatch.setattr(
-        config, "load_secrets", lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"}
+        config,
+        "load_secrets",
+        lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"},
     )
     monkeypatch.setattr(live_limits, "read_claude_api2", lambda: {"spent_usd": 199.5})
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 200.0})
@@ -151,7 +159,9 @@ def test_live_bill_does_not_double_count_prior_days(home, monkeypatch):
 
 def test_worker_rechecks_live_bill_against_reservations(home, monkeypatch):
     monkeypatch.setattr(
-        config, "load_secrets", lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"}
+        config,
+        "load_secrets",
+        lambda: {"ANTHROPIC_API_KEY_2": "k", "ANTHROPIC_ADMIN_KEY_2": "sk-ant-admin-test"},
     )
     monkeypatch.setattr(live_limits, "read_claude_api2", lambda: {"spent_usd": 199.8})
     monkeypatch.setattr(config, "ENGINE_LIMITS_USD", {"claude-api2": 200.0})
