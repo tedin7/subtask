@@ -25,7 +25,7 @@ def test_bootstrap_uses_current_release_and_respects_override(tmp_path):
     env.pop("SUBTASK_SOURCE", None)
     env.pop("SUBTASK_REF", None)
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True, text=True)
-    assert "git+https://github.com/tedin7/subtask@v0.5.9" in log.read_text().splitlines()
+    assert "git+https://github.com/tedin7/subtask@v0.5.10" in log.read_text().splitlines()
     env["SUBTASK_REF"] = "v0.5.8"
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True, text=True)
     assert "git+https://github.com/tedin7/subtask@v0.5.8" in log.read_text().splitlines()
