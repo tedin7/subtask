@@ -139,7 +139,7 @@ REPORTS = ".reports"
 # Ignored entries that tools regenerate: they do not hold user work.
 REGENERABLE = frozenset(
     {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
-     ".next", ".turbo", ".cache"}
+     ".hypothesis", ".next", ".turbo", ".cache"}
 )  # fmt: skip
 # Cargo writes this signature at the top of every `target/`: it marks a regenerable build cache.
 # T-1000599: an arvx copy kept 3.7 GB of Rust binaries and could never be reclaimed without it.
@@ -188,8 +188,10 @@ def _versioned_reports(path: str) -> set[str] | None:
     """Files under `.reports` that git tracks and checks for changes; None if git cannot tell.
 
     `ls-files -v` tags them "H". Skip-worktree ("S") and assume-unchanged (lowercase) entries are
-    left out: `git status` does not report their edits.
+    left out: `git status` does not report their edits. A folder without `.git` versions nothing.
     """
+    if not os.path.lexists(os.path.join(path, ".git")):
+        return set()
     listed = _git(path, "ls-files", "-v", "-z", "--", REPORTS)
     if listed is None or listed.returncode != 0:
         return None
@@ -240,8 +242,22 @@ def _reports_collected(path: str) -> bool:
         return False
 
 
+def _only_disposable(root: Path) -> bool:
+    """True if every entry is a real `.reports` or regenerable folder (or there is none)."""
+    try:
+        return all(
+            not entry.is_symlink() and entry.is_dir() and (entry.name == REPORTS or entry.name in REGENERABLE)
+            for entry in root.iterdir()
+        )
+    except OSError:
+        return False
+
+
 def worktree_clean(path: str) -> bool | None:
     """None: gone. True: nothing to lose. False: dirty, unknown or user ignored files.
+
+    A folder left without `.git` is no worktree (git answers 128): it counts as gone when it only
+    holds caches and collected reports (F-22727); the folder itself is left on disk.
 
     Plain `git status --ignored` walks every node_modules (15+ minutes over 800 copies) and
     treats them as work. Here ignored folders are only listed, never entered, and the
@@ -252,6 +268,8 @@ def worktree_clean(path: str) -> bool | None:
     # Reports are kept until the collector leaves a receipt (see _reports_collected).
     if not _reports_collected(path):
         return False
+    if not os.path.lexists(os.path.join(path, ".git")):
+        return None if _only_disposable(Path(path)) else False
     status = _git(path, "status", "--porcelain")
     if status is None or status.returncode != 0 or status.stdout.strip():
         return False
