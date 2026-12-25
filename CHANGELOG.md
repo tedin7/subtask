@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.10
+## Unreleased
 
 ### Fixed
 - `gc` frees jobs whose folder lost `.git` when it only holds collected reports and caches, and counts `.hypothesis` as a regenerable cache; `cleanup` says the folder stays (F-22727).
