@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.10
 
 ### Fixed
+- `gc` frees jobs whose folder lost `.git` when it only holds collected reports and caches, and counts `.hypothesis` as a regenerable cache; `cleanup` says the folder stays (F-22727).
 - `result` says how many lines the summary leaves out and how to read them (`--full`); `inspect` says when it cuts long lines and redacts secrets before cutting them (F-21883).
 - Engine output reaches `output-N.jsonl` line by line while the job runs, so live readers see it and a killed runner keeps it (F-22037).
 
