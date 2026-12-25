@@ -1389,8 +1389,8 @@ def cleanup(job_id: str) -> str:
 
     pruned = gc.prune_regenerable(sp["cwd"])
     clean = gc.worktree_clean(sp["cwd"])
-    if clean is None:
-        return f"{job_id}: worktree already gone, branch {sp['branch']} kept"
+    if clean is None:  # the folder exists, so it is a leftover without `.git`
+        return f"{job_id}: no worktree left (folder {sp['cwd']} stays), branch {sp['branch']} kept"
     if not clean:
         freed = f"; build output removed: {', '.join(pruned[:5])}" if pruned else ""
         return f"{job_id}: worktree has uncommitted or ignored files, not removed ({sp['cwd']}){freed}"

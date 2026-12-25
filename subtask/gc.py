@@ -246,7 +246,9 @@ def _only_disposable(root: Path) -> bool:
     """True if every entry is a real `.reports` or regenerable folder (or there is none)."""
     try:
         return all(
-            not entry.is_symlink() and entry.is_dir() and (entry.name == REPORTS or entry.name in REGENERABLE)
+            not entry.is_symlink()
+            and entry.is_dir()
+            and (entry.name == REPORTS or _regenerable(root, entry.name))
             for entry in root.iterdir()
         )
     except OSError:
