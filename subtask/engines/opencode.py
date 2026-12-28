@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import functools
+import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -11,6 +13,117 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .base import Capabilities, Capacity, CliAdapter, RunContext, describe_command, json_line, short_command
+
+_JOB_DB_SEED_TABLES = (
+    "__drizzle_migrations",
+    "migration",
+    "credential",
+    "account",
+    "account_state",
+    "control_account",
+    "env_secret",
+)
+_JOB_DB_TTL_S = 48 * 3600
+
+
+def _opencode_data_dir() -> Path:
+    return Path.home() / ".local" / "share" / "opencode"
+
+
+def _seed_job_db(source: Path, dest: Path) -> None:
+    """Create a tiny per-job OpenCode SQLite DB carrying only schema, migrations, and credentials.
+
+    Avoids LockTimeoutError on the multi-GB shared opencode.db across concurrent --standalone jobs (T-1021276).
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(dest.parent, 0o700)
+    except OSError:
+        pass
+    if not source.is_file():
+        return
+    tmp = dest.parent / f".{dest.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    last_err: sqlite3.Error | None = None
+    for delay in (0.0, 0.25, 0.75):
+        if delay:
+            time.sleep(delay)
+        src = dst = None
+        try:
+            src = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=15)
+            dst = sqlite3.connect(tmp)
+            for kind in ("table", "index", "trigger", "view"):
+                for sql, in src.execute(
+                    "SELECT sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
+                    (kind,),
+                ).fetchall():
+                    dst.execute(sql)
+            for table in _JOB_DB_SEED_TABLES:
+                if not src.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                ).fetchone():
+                    continue
+                rows = src.execute(f'SELECT * FROM "{table}"').fetchall()
+                if rows:
+                    placeholders = ",".join("?" * len(rows[0]))
+                    dst.executemany(f'INSERT OR REPLACE INTO "{table}" VALUES ({placeholders})', rows)
+            dst.commit()
+            dst.close()
+            dst = None
+            src.close()
+            src = None
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, dest)
+            return
+        except sqlite3.Error as exc:
+            last_err = exc
+        finally:
+            if dst is not None:
+                dst.close()
+            if src is not None:
+                src.close()
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{tmp}{suffix}").unlink(missing_ok=True)
+    if last_err is not None:
+        raise last_err
+
+
+def _prune_stale_job_dbs(job_dbs_dir: Path, keep_stem: str, now: float | None = None) -> None:
+    if not job_dbs_dir.is_dir():
+        return
+    cutoff = (time.time() if now is None else now) - _JOB_DB_TTL_S
+    try:
+        entries = list(job_dbs_dir.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.name.startswith(keep_stem):
+            continue
+        if not (entry.name.endswith(".db") or entry.name.endswith(".db-wal") or entry.name.endswith(".db-shm")):
+            continue
+        try:
+            if entry.stat().st_mtime < cutoff:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _prepare_job_db(job_id: str, *, resume: bool, data_dir: Path | None = None) -> Path | None:
+    """Return the isolated per-job OPENCODE_DB path under ~/.local/share/opencode/job-dbs/ (inside bwrap)."""
+    safe_id = Path(job_id).name
+    if not safe_id or safe_id in (".", ".."):
+        return None
+    base = data_dir or _opencode_data_dir()
+    job_dbs = base / "job-dbs"
+    dest = job_dbs / f"{safe_id}.db"
+    if resume:
+        # Legacy jobs started before per-job DB isolation have no job DB: keep resuming on global DB.
+        return dest if dest.is_file() else None
+    if not dest.is_file():
+        _seed_job_db(base / "opencode.db", dest)
+    _prune_stale_job_dbs(job_dbs, dest.name)
+    return dest
 
 
 @functools.lru_cache(maxsize=1)
@@ -54,8 +167,18 @@ class OpenCode(CliAdapter):
         return ["--format", "--auto", "--session", "--model"]
 
     def auth_state(self) -> str:
-        auth = Path.home() / ".local" / "share" / "opencode" / "auth.json"
+        auth = _opencode_data_dir() / "auth.json"
         return "present" if auth.is_file() else "unknown"
+
+    def run(self, ctx: RunContext):
+        if not ctx.env.get("OPENCODE_DB"):
+            try:
+                job_db = _prepare_job_db(ctx.folder.name, resume=bool(ctx.resume))
+            except (OSError, sqlite3.Error):
+                job_db = None
+            if job_db is not None:
+                ctx.env = {**ctx.env, "OPENCODE_DB": str(job_db)}
+        return super().run(ctx)
 
     def argv(self, ctx: RunContext) -> list[str]:
         argv = ["opencode", "run", "--format", "json", "--auto", *self.extra]

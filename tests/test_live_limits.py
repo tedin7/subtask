@@ -338,6 +338,26 @@ def test_kimi_api_key_reads_zero_used_payload_with_remaining_and_reset(ll, monke
     assert "resets 2026-12-20T22:00:31Z" in result["note"]
 
 
+def test_kimi_reads_limit_month_exhaustion_over_free_5h(ll, monkeypatch, tmp_path):
+    """T-1021314: limit_month_total / limit_month_code exhaustion must report 100% used."""
+    cred_dir = tmp_path / "cred"
+    cred_dir.mkdir()
+    _kimi_cred(cred_dir / "k.json", "tok", 600)
+    monkeypatch.setattr(ll, "KIMI_CREDENTIALS", cred_dir)
+    reply = {
+        "usages": {
+            "limit_5h": {"used_ratio": 0, "reset_time": "2026-12-28T20:00:30Z"},
+            "limit_month_total": {"used_ratio": 1, "reset_time": "2027-01-16T16:00:51Z"},
+            "limit_month_code": {"used_ratio": 1, "reset_time": "2027-01-16T16:00:51Z"},
+        }
+    }
+    monkeypatch.setattr(ll, "_get", lambda url, headers: reply)
+    result = ll.read_kimi()
+    assert result["used_percent"] == 100.0
+    assert result["resets_at"] == "2027-01-16T16:00:51Z"
+    assert "2027-01-16T16:00:51Z" in result["note"]
+
+
 def test_opencode_live_usage_picks_weekly_reset_over_partial_month(ll, monkeypatch, tmp_path):
     import sqlite3
 

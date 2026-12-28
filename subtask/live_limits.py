@@ -251,7 +251,23 @@ def _kimi_usage(data: dict) -> tuple[float | None, str | None]:
     windows: list[tuple[float, str | None]] = []
     usages = data.get("usages")
     if isinstance(usages, dict):
-        for name in ("limit_5h", "limit_7d", "month_total", "month_code", "monthTotal", "monthCode"):
+        known = (
+            "limit_5h",
+            "limit_7d",
+            "limit_month_total",
+            "limit_month_code",
+            "month_total",
+            "month_code",
+            "monthTotal",
+            "monthCode",
+        )
+        names = [n for n in known if n in usages]
+        names += [
+            n
+            for n, b in usages.items()
+            if n not in names and isinstance(b, dict) and "used_ratio" in b
+        ]
+        for name in names:
             block = usages.get(name)
             if not isinstance(block, dict):
                 continue

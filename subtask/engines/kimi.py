@@ -32,8 +32,21 @@ _KIMI_EFFORT_MODELS = {
     "kimi-code/k3",
     "kimi-code/k3.1-pro",
     "kimi-code/k3.1-pro-highspeed",
+    "kimi-code/k3.2-flash",
     "kimi-code/kimi-for-coding",
 }
+
+_KIMI_DEFAULT_MODEL = "kimi-code/k3.2-flash"
+_KIMI_KNOWN_WINDOWS = (
+    "limit_5h",
+    "limit_7d",
+    "limit_month_total",
+    "limit_month_code",
+    "month_total",
+    "month_code",
+    "monthTotal",
+    "monthCode",
+)
 
 
 def _effective_effort(requested: str, model: str | None) -> str:
@@ -98,7 +111,17 @@ def parse_capacity(payload: dict) -> Capacity:
     windows: list[tuple[float, str, float | None]] = []
     usages = payload.get("usages")
     if isinstance(usages, dict):
-        for name in ("limit_5h", "limit_7d", "month_total", "month_code", "monthTotal", "monthCode"):
+        seen: set[str] = set()
+        ordered_names = [n for n in _KIMI_KNOWN_WINDOWS if n in usages]
+        ordered_names += [
+            n
+            for n, d in usages.items()
+            if n not in ordered_names and isinstance(d, dict) and "used_ratio" in d
+        ]
+        for name in ordered_names:
+            if name in seen:
+                continue
+            seen.add(name)
             detail = usages.get(name)
             if detail is None:
                 continue
@@ -147,7 +170,12 @@ def parse_capacity(payload: dict) -> Capacity:
             windows.append((100 * remaining / limit, name, _reset(detail.get("resetTime"))))
     if not windows:
         raise ValueError("Kimi quota windows missing")
-    free, _, reset = min(windows, key=lambda row: row[0])
+    exhausted = [row for row in windows if row[0] <= 0]
+    if exhausted:
+        with_reset = [row for row in exhausted if row[2] is not None]
+        free, _, reset = max(with_reset, key=lambda row: row[2]) if with_reset else exhausted[0]
+    else:
+        free, _, reset = min(windows, key=lambda row: row[0])
     note = "; ".join(f"{name} {value:.1f}% free" for value, name, _ in windows)
     if reset is not None:
         note += f"; resets {datetime.fromtimestamp(reset, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
@@ -265,7 +293,7 @@ class Kimi(CliAdapter):
         if ctx.spec.get("model"):
             argv += ["-m", ctx.spec["model"]]
         elif not ctx.resume:
-            argv += ["-m", "kimi-code/k3-256k"]
+            argv += ["-m", _KIMI_DEFAULT_MODEL]
         if ctx.resume:
             argv += ["-S", ctx.resume] if ctx.resume != "continue" else ["-c"]
         return argv + ["-p", ctx.prompt]

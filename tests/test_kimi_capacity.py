@@ -59,6 +59,35 @@ def test_monthly_quota_is_also_binding():
     assert reading.value == pytest.approx(5)
 
 
+def test_limit_month_windows_are_binding_over_free_5h_window():
+    """T-1021314: live Kimi /usages uses limit_month_total / limit_month_code keys."""
+    reading = kimi.parse_capacity(
+        {
+            "usages": {
+                "limit_5h": {"used_ratio": 0, "reset_time": "2026-12-28T20:00:30Z"},
+                "limit_month_total": {"used_ratio": 1, "reset_time": "2027-01-16T16:00:51Z"},
+                "limit_month_code": {"used_ratio": 1, "reset_time": "2027-01-16T16:00:51Z"},
+            }
+        }
+    )
+    assert reading.value == 0.0
+    assert "limit_month_code 0.0% free" in reading.note
+    assert "resets 2027-01-16T16:00:51Z" in reading.note
+
+
+def test_exhausted_tiebreak_picks_latest_reset_and_reads_future_window_keys():
+    reading = kimi.parse_capacity(
+        {
+            "usages": {
+                "limit_5h": {"used_ratio": 1, "reset_time": "2026-12-28T20:00:30Z"},
+                "limit_billing_cycle": {"used_ratio": 1, "reset_time": "2027-01-16T16:00:51Z"},
+            }
+        }
+    )
+    assert reading.value == 0.0
+    assert "resets 2027-01-16T16:00:51Z" in reading.note
+
+
 def test_legacy_counters_include_short_windows():
     reading = kimi.parse_capacity(
         {
@@ -182,7 +211,7 @@ def test_fresh_k3_job_gets_requested_low_without_global_mutation(tmp_path, monke
     assert kimi.Kimi().run(ctx)["KIMI_MODEL_THINKING_EFFORT"] == "low"
     assert env["KIMI_MODEL_THINKING_EFFORT"] == "max"
     assert kimi.Kimi().argv(ctx)[2:4] == ["stream-json", "-m"]
-    assert "kimi-code/k3-256k" in kimi.Kimi().argv(ctx)
+    assert "kimi-code/k3.2-flash" in kimi.Kimi().argv(ctx)
 
 
 @pytest.mark.parametrize(
@@ -190,6 +219,7 @@ def test_fresh_k3_job_gets_requested_low_without_global_mutation(tmp_path, monke
     [
         (None, "medium", "high"),
         (None, "xhigh", "max"),
+        ("kimi-code/k3.2-flash", "medium", "high"),
         ("kimi-code/k3-256k", "medium", "high"),
         ("kimi-code/k3", "xhigh", "max"),
         ("custom/model", "medium", "medium"),
