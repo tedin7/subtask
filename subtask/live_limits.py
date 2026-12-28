@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sqlite3
 import time
@@ -447,6 +448,19 @@ def read_openai() -> dict:
     return {"spent_usd": round(total, 4), "note": "OpenAI cost report, month to date; limit is configured"}
 
 
+def read_adaption() -> dict:
+    """Adaption bridge health + month-to-date local ledger spend for group 'adaption'."""
+    base = (os.environ.get("ARVOS_ADAPTION_BRIDGE_URL") or "http://127.0.0.1:18230").rstrip("/")
+    data = _get(f"{base}/health", {})
+    if data.get("status") != "ok":
+        raise RuntimeError(f"adaption bridge unhealthy ({data.get('status')!r})")
+    model = data.get("model") or "adaption"
+    haiku = data.get("haiku_model")
+    desc = f"{model}, haiku={haiku}" if haiku else str(model)
+    spent = round(_ledger_spent("adaption"), 4)
+    return {"spent_usd": spent, "note": f"Adaption bridge ok ({desc}); limit is configured"}
+
+
 READERS: dict[str, Callable[[], dict]] = {
     "openai": read_openai,
     "claude-api": read_claude_api,
@@ -456,6 +470,7 @@ READERS: dict[str, Callable[[], dict]] = {
     "kimi": read_kimi,
     "opencode": read_opencode,
     "agy": read_agy,
+    "adaption": read_adaption,
 }
 
 

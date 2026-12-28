@@ -201,6 +201,7 @@ def test_bridged_sonnet_api2_isolated_from_claude_api2_cap(
     by_rid = {r.get("rid"): r for r in rows if r.get("rid") == rid}
     assert by_rid[rid]["group"] == "adaption"
     assert live_limits._ledger_spent("adaption") == 3.0
+    assert "adaption" in config.ENGINE_LIMIT_GROUPS
     assert live_limits._ledger_spent("claude-api2") == 20.0
     assert ledger._group_committed(ledger.month_of(), "adaption") == 3.0
     assert ledger._group_committed(ledger.month_of(), "claude-api2") == 20.0
