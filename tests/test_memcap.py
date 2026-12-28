@@ -14,9 +14,14 @@ def systemd(monkeypatch):
 def test_job_runs_in_a_scope_with_memory_high_and_max(systemd):
     out = memcap.cap_argv(["python", "w"], {})
     assert out[:2] == ["systemd-run", "--scope"]
-    assert "-p" in out and "MemoryHigh=1536M" in out and "MemoryMax=3G" in out
+    assert "-p" in out and "MemoryHigh=3G" in out and "MemoryMax=3G" in out
     assert "--slice=arvos-agenti.slice" in out
     assert out[-2:] == ["python", "w"]
+
+
+def test_no_throttle_band_below_a_raised_hard_cap(systemd):
+    out = memcap.cap_argv(["x"], {"SUBTASK_JOB_MEMORY_MAX": "4G"})
+    assert "MemoryHigh=4G" in out and "MemoryMax=4G" in out
 
 
 def test_env_changes_the_cap(systemd):
