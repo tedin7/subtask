@@ -41,7 +41,7 @@ PRICES_USD_M = {
     "sonnet": (2.00, 10.00, 2.50, 0.20),
     "opus": (4.00, 20.00, 5.00, 0.20),
 }
-ADAPTION_PRICES_USD_M = (0.30, 1.20, 0.30, 0.006)
+ADAPTION_PRICES_USD_M = (0.55, 3.50, 0.55, 0.23)
 ADAPTION_CLI_BUDGET_SCALE = float(os.environ.get("SUBTASK_ADAPTION_CLI_BUDGET_SCALE", "8.0"))
 
 
