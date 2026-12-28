@@ -110,3 +110,24 @@ def test_missing_global_db_still_assigns_per_job_path(tmp_path, monkeypatch):
     ctx = SimpleNamespace(folder=tmp_path / "jobs" / "st-empty", env={}, resume=None)
     got_env = opencode.OpenCodeGo().run(ctx)
     assert got_env["OPENCODE_DB"] == str(data_dir / "job-dbs" / "st-empty.db")
+
+
+def test_opencode_go_model_uses_max_only_for_hard_or_high_effort():
+    adapter = opencode.OpenCodeGo()
+
+    def _model_arg(spec):
+        ctx = SimpleNamespace(spec=spec, resume=None, prompt="hi")
+        argv = adapter.argv(ctx)
+        return argv[argv.index("--model") + 1]
+
+    assert _model_arg({}) == "opencode-go/deepseek-v4.1-flash"
+    assert _model_arg({"kind": "normal", "effort": "low"}) == "opencode-go/deepseek-v4.1-flash"
+    assert _model_arg({"effort": "medium"}) == "opencode-go/deepseek-v4.1-flash"
+    assert _model_arg({"kind": "hard"}) == "opencode-go/deepseek-v4.1-flash#max"
+    assert _model_arg({"effort": "high"}) == "opencode-go/deepseek-v4.1-flash#max"
+    assert _model_arg({"effort": "xhigh"}) == "opencode-go/deepseek-v4.1-flash#max"
+    assert _model_arg({"effort": "max"}) == "opencode-go/deepseek-v4.1-flash#max"
+    assert (
+        _model_arg({"model": "opencode-go/custom", "kind": "hard", "effort": "max"})
+        == "opencode-go/custom"
+    )

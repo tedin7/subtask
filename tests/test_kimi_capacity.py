@@ -374,3 +374,18 @@ def test_capacity_uses_kimi_api_key_when_cli_token_expired(tmp_path, monkeypatch
     assert seen["url"] == "https://api.kimi.com/coding/v1/usages"
     assert seen["auth"] == "Bearer sk-kimi-live-test"
     assert "resets 2026-12-20T22:00:31Z" in reading.note
+
+
+def test_argv_passes_empty_skills_dir_for_fresh_and_resumed_jobs(tmp_path, monkeypatch):
+    home = tmp_path / "kimi"
+    monkeypatch.setenv("KIMI_CODE_HOME", str(home))
+    adapter = kimi.Kimi()
+    expected = str(home / "empty-skills")
+
+    for resume in (None, "ses-123"):
+        ctx = SimpleNamespace(spec={"effort": "low"}, env={}, resume=resume, folder=tmp_path, prompt="test")
+        argv = adapter.argv(ctx)
+        idx = argv.index("--skills-dir")
+        assert argv[idx + 1] == expected
+        assert idx < argv.index("-p")
+        assert (home / "empty-skills").is_dir()

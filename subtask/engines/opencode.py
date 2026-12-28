@@ -180,9 +180,12 @@ class OpenCode(CliAdapter):
                 ctx.env = {**ctx.env, "OPENCODE_DB": str(job_db)}
         return super().run(ctx)
 
+    def _resolved_model(self, ctx: RunContext) -> str | None:
+        return ctx.spec.get("model") or self.model
+
     def argv(self, ctx: RunContext) -> list[str]:
         argv = ["opencode", "run", "--format", "json", "--auto", *self.extra]
-        model = ctx.spec.get("model") or self.model
+        model = self._resolved_model(ctx)
         if model:
             argv += ["--model", model]
         if ctx.resume:
@@ -230,8 +233,16 @@ class OpenCodeGo(OpenCode):
     """OpenCode on the opencode-go subscription: fixed model, private server per job."""
 
     name = "opencode-go"
-    model = "opencode-go/deepseek-v4.1-flash#max"
+    model = "opencode-go/deepseek-v4.1-flash"
     extra = ("--standalone",)
+
+    def _resolved_model(self, ctx: RunContext) -> str | None:
+        explicit = ctx.spec.get("model")
+        if explicit:
+            return explicit
+        if ctx.spec.get("kind") == "hard" or ctx.spec.get("effort") in ("high", "xhigh", "max"):
+            return f"{self.model}#max"
+        return self.model
 
     def capacity(self) -> Capacity:
         from .. import live_limits

@@ -289,6 +289,11 @@ class Kimi(CliAdapter):
         return super().run(ctx)
 
     def argv(self, ctx: RunContext) -> list[str]:
+        empty_skills = kimi_home() / "empty-skills"
+        try:
+            empty_skills.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         argv = ["kimi", "--output-format", "stream-json"]
         if ctx.spec.get("model"):
             argv += ["-m", ctx.spec["model"]]
@@ -296,6 +301,7 @@ class Kimi(CliAdapter):
             argv += ["-m", _KIMI_DEFAULT_MODEL]
         if ctx.resume:
             argv += ["-S", ctx.resume] if ctx.resume != "continue" else ["-c"]
+        argv += ["--skills-dir", str(empty_skills)]
         return argv + ["-p", ctx.prompt]
 
     def parse(self, line: str, state: dict) -> str | None:
