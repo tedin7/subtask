@@ -17,6 +17,15 @@
 
 <!-- mcp-name: io.github.tedin7/subtask -->
 
+<p align="center">
+  <a href="https://tedin7.github.io/subtask/">
+    <picture>
+      <source srcset="site/demo.webp" type="image/webp">
+      <img src="site/headline.png" width="800" alt="subtask live demo preview">
+    </picture>
+  </a>
+</p>
+
 A local delegation scheduler for coding agents. One MCP server (and a twin
 CLI) lets Claude Code, Codex, Kimi Code or OpenCode start work in parallel,
 wait for it with a single call, and read back a short summary with evidence.
