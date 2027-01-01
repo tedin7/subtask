@@ -1,0 +1,29 @@
+# subtask
+
+> Local delegation scheduler for coding agents (Claude Code, Codex, Kimi Code, OpenCode) over MCP or CLI, with parallel worktrees, spend caps, and verified evidence.
+
+- Homepage: https://tedin7.github.io/subtask/
+- Repository: https://github.com/tedin7/subtask
+- Latest tag: v0.5.9
+- License: MIT.
+
+## Install
+
+```sh
+uv tool install subtask-mcp && subtask install --client all --yes
+```
+
+## Verify
+
+```sh
+pytest -q
+```
+
+## Key Docs
+
+- [README](https://github.com/tedin7/subtask/blob/main/README.md)
+- [Agent Skill](https://github.com/tedin7/subtask/blob/main/skills/subtask/SKILL.md)
+- [Contributing](https://github.com/tedin7/subtask/blob/main/CONTRIBUTING.md)
+- [Join](https://github.com/tedin7/subtask/blob/main/JOIN.md)
+- [Roadmap](https://github.com/tedin7/subtask/blob/main/docs/ROADMAP.md)
+- [Security](https://github.com/tedin7/subtask/blob/main/SECURITY.md)

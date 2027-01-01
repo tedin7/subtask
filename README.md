@@ -1,3 +1,18 @@
+<p align="center">
+  <a href="https://tedin7.github.io/subtask/">
+    <img src="site/headline.png" alt="subtask" width="838">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://tedin7.github.io/subtask/"><strong>Website</strong></a> ·
+  <a href="#install">Install</a> ·
+  <a href="skills/subtask/SKILL.md">Agent Skill</a> ·
+  <a href="JOIN.md">Join</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
+
 # subtask
 
 <!-- mcp-name: io.github.tedin7/subtask -->
@@ -228,3 +243,19 @@ Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
 - [MCP Server Security & Prompt-Injection Auditor](https://tommaso83.gumroad.com/l/mcp-security-auditor) (EUR 79)
 - [Self-Hosted Hybrid LLM Gateway + CI Eval Runner](https://tommaso83.gumroad.com/l/hybrid-llm-gateway) (EUR 79)
 - Full catalog: https://tedin7.github.io/
+
+---
+
+## Agent Skill
+
+Give your coding agent exact knowledge of `subtask`:
+
+```sh
+npx skills add tedin7/subtask
+```
+
+## Help build it
+
+Pick an open issue at [https://github.com/tedin7/subtask/issues](https://github.com/tedin7/subtask/issues) or read [JOIN.md](JOIN.md), then send your agent:
+
+> Clone `https://github.com/tedin7/subtask`, install the skill (`npx skills add tedin7/subtask`), read `AGENTS.md`, pick an open `good first issue`, implement the smallest tested fix (`pytest -q`), and open a PR summary.
