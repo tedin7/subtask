@@ -264,9 +264,7 @@ def _kimi_usage(data: dict) -> tuple[float | None, str | None]:
         )
         names = [n for n in known if n in usages]
         names += [
-            n
-            for n, b in usages.items()
-            if n not in names and isinstance(b, dict) and "used_ratio" in b
+            n for n, b in usages.items() if n not in names and isinstance(b, dict) and "used_ratio" in b
         ]
         for name in names:
             block = usages.get(name)

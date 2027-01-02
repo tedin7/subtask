@@ -52,7 +52,7 @@ def _seed_job_db(source: Path, dest: Path) -> None:
             src = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=15)
             dst = sqlite3.connect(tmp)
             for kind in ("table", "index", "trigger", "view"):
-                for sql, in src.execute(
+                for (sql,) in src.execute(
                     "SELECT sql FROM sqlite_master WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
                     (kind,),
                 ).fetchall():
@@ -100,7 +100,9 @@ def _prune_stale_job_dbs(job_dbs_dir: Path, keep_stem: str, now: float | None = 
     for entry in entries:
         if entry.name.startswith(keep_stem):
             continue
-        if not (entry.name.endswith(".db") or entry.name.endswith(".db-wal") or entry.name.endswith(".db-shm")):
+        if not (
+            entry.name.endswith(".db") or entry.name.endswith(".db-wal") or entry.name.endswith(".db-shm")
+        ):
             continue
         try:
             if entry.stat().st_mtime < cutoff:

@@ -14,7 +14,9 @@ def _make_global_db(data_dir):
     db = data_dir / "opencode.db"
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT)")
-    conn.execute("CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT, active INTEGER)")
+    conn.execute(
+        "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT, active INTEGER)"
+    )
     conn.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
     conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT)")
     conn.execute("INSERT INTO __drizzle_migrations VALUES (1, 'h1')")
@@ -87,7 +89,9 @@ def test_respects_caller_override_and_prunes_stale_job_dbs(tmp_path, monkeypatch
     monkeypatch.setattr(CliAdapter, "run", lambda self, ctx: ctx.env)
     adapter = opencode.OpenCodeGo()
 
-    custom = SimpleNamespace(folder=tmp_path / "jobs" / "st-x", env={"OPENCODE_DB": "/custom.db"}, resume=None)
+    custom = SimpleNamespace(
+        folder=tmp_path / "jobs" / "st-x", env={"OPENCODE_DB": "/custom.db"}, resume=None
+    )
     assert adapter.run(custom)["OPENCODE_DB"] == "/custom.db"
 
     job_dbs = data_dir / "job-dbs"
@@ -128,6 +132,5 @@ def test_opencode_go_model_uses_max_only_for_hard_or_high_effort():
     assert _model_arg({"effort": "xhigh"}) == "opencode-go/deepseek-v4.1-flash#max"
     assert _model_arg({"effort": "max"}) == "opencode-go/deepseek-v4.1-flash#max"
     assert (
-        _model_arg({"model": "opencode-go/custom", "kind": "hard", "effort": "max"})
-        == "opencode-go/custom"
+        _model_arg({"model": "opencode-go/custom", "kind": "hard", "effort": "max"}) == "opencode-go/custom"
     )
